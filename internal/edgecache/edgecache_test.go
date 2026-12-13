@@ -65,13 +65,14 @@ func (s *memStore) Delete(_ context.Context, key string) error {
 
 func (s *memStore) Close() error { return nil }
 
-// objects counts stored responses, excluding URL metadata records.
+// objects counts stored responses, excluding URL metadata and invalidation
+// epoch records.
 func (s *memStore) objects() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for key := range s.records {
-		if !strings.HasSuffix(key, "|meta") {
+		if !strings.HasSuffix(key, "|meta") && !strings.HasSuffix(key, "|epoch") {
 			n++
 		}
 	}
