@@ -52,7 +52,8 @@ func TestEdgeCacheWithRedis(t *testing.T) {
 		KeyPrefix: "test:edge:",
 		LockTTL:   30 * time.Second,
 	})
-	store := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: "cache:"})
+	store, err := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: "cache:"})
+	zhtest.AssertNoError(t, err)
 
 	var originHits atomic.Int32
 	var failStaleIfError atomic.Bool
