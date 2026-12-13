@@ -54,7 +54,7 @@ func main() {
 	})
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.Text(w, http.StatusOK, "ok")
+		return zh.Render.Text(w, http.StatusOK, "ok")
 	}))
 
 	handler := zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -133,7 +133,7 @@ func main() {
 			_ = gz.Close()
 			return nil
 		}
-		return zh.R.JSON(w, http.StatusOK, payload)
+		return zh.Render.JSON(w, http.StatusOK, payload)
 	})
 
 	app.GET("/{path...}", handler)

@@ -101,7 +101,7 @@ func NewMiddleware(store zhcache.Store, cfg Config) *Middleware {
 		CacheControl:         cfg.CacheControl,
 		DefaultTTL:           cfg.TTL,
 		RefreshTimeout:       cfg.RefreshTimeout,
-		MaxBodySize:          cfg.MaxObjectBytes,
+		MaxBodySize:          new(cfg.MaxObjectBytes),
 		Vary:                 cfg.Vary,
 		BypassRequestHeaders: cfg.BypassRequestHeaders,
 		Store:                tagged,

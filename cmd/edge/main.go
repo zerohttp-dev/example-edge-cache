@@ -15,7 +15,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	zctracer "go.zerohttp.dev/contrib/middleware/tracer/otel/v2"
+	zcotlp "go.zerohttp.dev/contrib/middleware/tracer/otel/otlp/v2"
 	zcstorage "go.zerohttp.dev/contrib/storage/redis/v2"
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/healthcheck"
@@ -66,7 +66,10 @@ func run(cfg *config.Config) (runErr error) {
 		KeyPrefix: cfg.Redis.KeyPrefix,
 		LockTTL:   30 * time.Second,
 	})
-	store := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: "cache:"})
+	store, err := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: "cache:"})
+	if err != nil {
+		return err
+	}
 
 	var transport http.RoundTripper
 	if cfg.Tracer.Enabled {
@@ -136,13 +139,19 @@ func setupTracer(cfg *config.Config) (trace.Tracer, func(), error) {
 	if !cfg.Tracer.Enabled {
 		return nil, func() {}, nil
 	}
-	tracerImpl, shutdown, err := zctracer.NewGRPCDefault(
-		context.Background(), cfg.Tracer.ServiceName, cfg.Tracer.Endpoint, cfg.Tracer.Insecure,
-	)
+	tracerImpl, shutdown, err := zcotlp.NewGRPC(context.Background(), zcotlp.Config{
+		ServiceName: cfg.Tracer.ServiceName,
+		Endpoint:    cfg.Tracer.Endpoint,
+		Insecure:    cfg.Tracer.Insecure,
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("setup tracer: %w", err)
 	}
-	return tracerImpl, shutdown, nil
+	return tracerImpl, func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = shutdown(shutdownCtx)
+	}, nil
 }
 
 func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client, tracerImpl trace.Tracer) *zh.Server {
@@ -228,7 +237,7 @@ func readinessHandler(cfg *config.Config, redisClient *redis.Client) zh.HandlerF
 		defer cancel()
 
 		if err := redisClient.Ping(ctx).Err(); err != nil {
-			return zh.R.JSON(w, http.StatusServiceUnavailable, zh.M{
+			return zh.Render.JSON(w, http.StatusServiceUnavailable, zh.M{
 				"ready": false,
 				"error": "redis: " + err.Error(),
 			})
@@ -246,7 +255,7 @@ func readinessHandler(cfg *config.Config, redisClient *redis.Client) zh.HandlerF
 		if !ready {
 			code = http.StatusServiceUnavailable
 		}
-		return zh.R.JSON(w, code, zh.M{
+		return zh.Render.JSON(w, code, zh.M{
 			"ready":          ready,
 			"origin_healthy": healthy,
 			"origin_total":   len(cfg.Origin.URLs),
