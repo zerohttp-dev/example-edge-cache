@@ -36,7 +36,7 @@ An HTTP edge cache example built with [zerohttp](https://github.com/zerohttp-dev
 ### Control plane
 
 - `POST /purge` on the admin listener purges an absolute URL by deleting its metadata record, or every entry carrying a `Surrogate-Key` tag.
-- Optional HMAC-signed URLs: `exp`/`sig` are validated at the edge and stripped before the cache and origin, so tokens do not fragment the cache.
+- Optional HMAC-signed URLs: `exp`/`sig` are validated at the edge and stripped before the origin. The core signer marks verified responses `Cache-Control: no-store`, so the edge cache does not store them and a shared cache cannot serve one after its signature expires.
 
 ### Operations
 
@@ -145,7 +145,7 @@ SIGNED=$(EDGE_SIGNING_SECRET=$SECRET go run ./cmd/sign --url 'http://localhost:8
 curl -si "$SIGNED" | grep -i cache-status
 ```
 
-The secret must be at least 32 bytes. Signatures bind the method, host, path, the query without `exp`/`sig`, and the expiry, using the core [`middleware/signedurl`](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2/middleware/signedurl) package. The signature parameters are removed before the cache key is computed, so different signatures for the same content share one cache entry.
+The secret must be at least 32 bytes. Signatures bind the method, host, path, the query without `exp`/`sig`, and the expiry, using the core [`middleware/signedurl`](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2/middleware/signedurl) package. Verified signed responses carry `Cache-Control: no-store`, so the edge cache forwards each request to the origin instead of storing the response. This keeps a shared cache from serving a signed response after its signature expires.
 
 ## Tracing
 

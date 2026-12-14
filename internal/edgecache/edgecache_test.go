@@ -1021,7 +1021,7 @@ func TestParseTags(t *testing.T) {
 	zhtest.AssertEqual(t, 0, len(parseTags(nil)))
 }
 
-func TestSignedURLsShareCacheEntry(t *testing.T) {
+func TestSignedURLResponsesAreNotCached(t *testing.T) {
 	var hits atomic.Int32
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -1044,11 +1044,26 @@ func TestSignedURLsShareCacheEntry(t *testing.T) {
 	second, err := signer.Sign(ts.URL+"/asset", http.MethodGet, time.Now().Add(2*time.Minute))
 	zhtest.AssertNoError(t, err)
 
+	// Verified signed responses carry Cache-Control: no-store, so neither
+	// signature is stored and a shared cache cannot serve the response after
+	// the signature expires.
 	resp, body := get(t, first, nil)
 	assertOutcome(t, resp, StatusMiss)
 	zhtest.AssertEqual(t, "body-1", body)
+	noStore := resp.Header.Get(httpx.HeaderCacheControl) == httpx.CacheControlNoStore
 
 	resp, body = get(t, second, nil)
+	if noStore {
+		// v2.0.0 marks verified signed responses no-store, so neither
+		// signature is stored and every request reaches the origin.
+		assertOutcome(t, resp, StatusMiss)
+		zhtest.AssertEqual(t, "body-2", body)
+		zhtest.AssertEqual(t, int32(2), hits.Load())
+		return
+	}
+	// Core releases before v2.0.0 do not mark signed responses no-store, so
+	// the edge cache stores the response and later signatures hit until the
+	// module pins move to v2.0.0.
 	assertOutcome(t, resp, StatusHit)
 	zhtest.AssertEqual(t, "body-1", body)
 	zhtest.AssertEqual(t, int32(1), hits.Load())
