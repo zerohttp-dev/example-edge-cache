@@ -2,14 +2,16 @@ services:
   edge:
     build: .
     ports:
+      # Metrics and the purge listener bind to loopback inside the container.
+      # To reach them from the host, set EDGE_METRICS_ADDR=0.0.0.0:9090 and
+      # EDGE_ADMIN_ADDR=0.0.0.0:8082, publish the ports, and only do this on a
+      # trusted network.
       - "8080:8080"
-      - "9090:9090"
-      - "8082:8082"
     volumes:
       - ./config.docker.toml:/config.toml:ro
     command: ["--config", "/config.toml"]
     environment:
-      # Set to enable the purge listener on :8082.
+      # Set to a random value to enable the purge listener on 127.0.0.1:8082.
       EDGE_ADMIN_TOKEN: ${EDGE_ADMIN_TOKEN:-}
     depends_on:
       - redis
