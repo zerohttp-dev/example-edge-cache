@@ -113,19 +113,22 @@ The demo origin shapes response headers with query parameters: `?max-age=30`, `?
 
 ## Purging
 
-The admin listener starts only when a token is configured:
+The admin listener starts only when a token is configured. Set a random token
+in the environment; do not commit it or reuse the placeholder in
+`config.example.toml`:
 
 ```bash
-EDGE_ADMIN_TOKEN=dev-admin go run ./cmd/edge --config config.example.toml
+export EDGE_ADMIN_TOKEN="$(openssl rand -hex 32)"
+go run ./cmd/edge --config config.example.toml
 ```
 
 ```bash
 curl -s localhost:8080/asset > /dev/null
-curl -s -X POST -H 'Authorization: Bearer dev-admin' \
+curl -s -X POST -H "Authorization: Bearer $EDGE_ADMIN_TOKEN" \
   localhost:8082/purge -d '{"url":"http://localhost:8080/asset"}'
 
 curl -s 'localhost:8080/asset?tags=pages' > /dev/null
-curl -s -X POST -H 'Authorization: Bearer dev-admin' \
+curl -s -X POST -H "Authorization: Bearer $EDGE_ADMIN_TOKEN" \
   localhost:8082/purge -d '{"tag":"pages"}'
 ```
 
@@ -134,7 +137,7 @@ The URL must be absolute and use the host:port clients use. URL purges delete th
 ## Signed URLs
 
 ```bash
-SECRET=dev-secret-0123456789abcdef012345
+SECRET="$(openssl rand -hex 32)"
 EDGE_SIGNED_URLS_ENABLED=true EDGE_SIGNED_URLS_SECRET=$SECRET \
   go run ./cmd/edge --config config.example.toml
 
@@ -161,7 +164,7 @@ Configuration is TOML. The file is selected by `--config`, then `EDGE_CONFIG`, t
 |---|---|---|
 | `server.bind_addr` | HTTP listen address | `:8080` |
 | `server.shutdown_timeout` | Graceful shutdown timeout | `30s` |
-| `metrics.addr` | Prometheus listener | `127.0.0.1:9090` |
+| `metrics.addr` | Prometheus listener; loopback by default | `127.0.0.1:9090` |
 | `tracer.enabled` | Enable OpenTelemetry tracing | `false` |
 | `tracer.service_name` | OpenTelemetry service name | `edge` |
 | `tracer.endpoint` | OTLP gRPC endpoint | `localhost:4317` |
@@ -179,11 +182,17 @@ Configuration is TOML. The file is selected by `--config`, then `EDGE_CONFIG`, t
 | `origin.timeout` | Origin request timeout | `10s` |
 | `origin.health_check.*` | Origin health probe interval/timeout/path | `10s` / `2s` / `/health` |
 | `signed_urls.enabled` | Require HMAC-signed URLs | `false` |
-| `signed_urls.secret` | HMAC-SHA256 secret, at least 32 bytes (prefer `EDGE_SIGNED_URLS_SECRET`) | none |
-| `admin.addr` | Purge control plane listener | `127.0.0.1:8082` |
+| `signed_urls.secret` | HMAC-SHA256 secret, at least 32 bytes; load it from `EDGE_SIGNED_URLS_SECRET` or a secret manager, never commit it | none |
+| `admin.addr` | Purge control plane listener; loopback by default | `127.0.0.1:8082` |
 | `admin.token` | Bearer token (prefer `EDGE_ADMIN_TOKEN`); listener is disabled when empty | none |
 
 Configuration priority: flags > `EDGE_*` environment variables > config file > defaults.
+
+## Production settings
+
+- Keep `metrics.addr` and `admin.addr` on loopback. If a scraper or operator must reach them remotely, override the addresses explicitly and restrict access with network policy; never publish the purge listener to the internet.
+- Set `EDGE_ADMIN_TOKEN` and `EDGE_SIGNED_URLS_SECRET` from a secret manager or deployment configuration. The values in `config.example.toml` are placeholders, not credentials. Do not commit real secrets.
+- The bundled configs serve plain HTTP. Terminate TLS in front of the edge or at the edge, and protect Redis with authentication and a private network.
 
 ## Docker
 
@@ -192,7 +201,7 @@ docker compose up --build
 curl -s localhost:8080/asset
 ```
 
-Compose runs the edge, one demo origin, and Redis. The edge listens on `:8080`, metrics on `:9090`, and the purge listener on `:8082` when `EDGE_ADMIN_TOKEN` is set.
+Compose runs the edge, one demo origin, and Redis. The edge serves clients on `:8080`. Metrics and the purge listener bind to loopback inside the container and are not published by default; set `EDGE_METRICS_ADDR=0.0.0.0:9090` or `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the matching port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
 
 While zerohttp v2 is unreleased, the image needs the local checkouts inside the
 build context. Clone `zerohttp`, `config`, and `contrib` into `.deps/`

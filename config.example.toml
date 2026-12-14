@@ -3,6 +3,7 @@ bind_addr = ":8080"
 shutdown_timeout = "30s"
 
 [metrics]
+# Bound to loopback. Keep it local, or expose it only on a trusted network.
 addr = "127.0.0.1:9090"
 
 [tracer]
@@ -45,11 +46,15 @@ path = "/health"
 # against another.
 enabled = false
 # HMAC-SHA256 secret, at least 32 bytes. Prefer EDGE_SIGNED_URLS_SECRET over
-# the file.
-# secret = "dev-secret-0123456789abcdef012345"
+# the file. This is a placeholder, not a secret: set a random value at deploy
+# time and never commit it.
+# secret = "REPLACE_WITH_AT_LEAST_32_RANDOM_BYTES"
 
 [admin]
+# Bound to loopback. Put the control plane behind a private network or a
+# TLS-terminating proxy if it must be reached remotely.
 addr = "127.0.0.1:8082"
 # The purge listener only starts when a token is set.
-# Prefer EDGE_ADMIN_TOKEN over the file.
-# token = "change-me"
+# Prefer EDGE_ADMIN_TOKEN over the file. This is a placeholder, not a token:
+# generate a random value and keep it out of version control.
+# token = "REPLACE_WITH_A_RANDOM_ADMIN_TOKEN"

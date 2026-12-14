@@ -3,7 +3,10 @@ bind_addr = "0.0.0.0:8080"
 shutdown_timeout = "30s"
 
 [metrics]
-addr = "0.0.0.0:9090"
+# Bound to loopback. To scrape metrics from outside the container, override
+# with EDGE_METRICS_ADDR=0.0.0.0:9090 (or --metrics-addr) and restrict access
+# to a trusted scraper.
+addr = "127.0.0.1:9090"
 
 [tracer]
 enabled = false
@@ -38,4 +41,7 @@ path = "/health"
 enabled = false
 
 [admin]
-addr = "0.0.0.0:8082"
+# Bound to loopback. To reach the purge endpoint from outside the container,
+# override with EDGE_ADMIN_ADDR=0.0.0.0:8082 (or --admin-addr) and publish the
+# port, only on a trusted network. Set a random token via EDGE_ADMIN_TOKEN.
+addr = "127.0.0.1:8082"
