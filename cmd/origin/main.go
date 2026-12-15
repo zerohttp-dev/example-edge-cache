@@ -57,8 +57,10 @@ func newApp(bindAddr, name string) *zh.Server {
 }
 
 func newAppWithRequests(bindAddr, name string, requests *atomic.Int64) *zh.Server {
+	httpServer := zh.DefaultHTTPServer()
+	httpServer.Addr = bindAddr
 	app := zh.New(zh.Config{
-		HTTP: zh.HTTPConfig{Server: &http.Server{Addr: bindAddr}},
+		HTTP: zh.HTTPConfig{Server: httpServer},
 	})
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -122,6 +124,7 @@ func newAppWithRequests(bindAddr, name string, requests *atomic.Int64) *zh.Serve
 				Path:     "/",
 				HttpOnly: true,
 				Secure:   true,
+				SameSite: http.SameSiteLaxMode,
 			})
 		}
 		w.Header().Set("X-Origin", name)

@@ -17,7 +17,7 @@ import (
 )
 
 func TestAuthorized(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, purgePath, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, purgePath, nil)
 	zhtest.AssertFalse(t, authorized(req, "token"))
 
 	req.Header.Set(httpx.HeaderAuthorization, httpx.AuthSchemeBearer+" wrong")
@@ -40,7 +40,7 @@ func testAdmin(t *testing.T, cfg edgecache.Config) *edgecache.Middleware {
 
 func doPurge(t *testing.T, handler http.Handler, body string, withToken bool) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, purgePath, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, purgePath, strings.NewReader(body))
 	if withToken {
 		req.Header.Set(httpx.HeaderAuthorization, httpx.AuthSchemeBearer+" token")
 	}

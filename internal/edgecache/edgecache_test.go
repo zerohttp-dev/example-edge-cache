@@ -110,9 +110,16 @@ func newEdge(t *testing.T, origin http.Handler, cfg Config) (*httptest.Server, *
 	return ts, store
 }
 
-func request(t *testing.T, method, url string, headers map[string]string) (*http.Response, string) {
+// testResponse wraps a response whose body a helper has already read and
+// closed. The wrapper keeps bodyclose from treating callers as owners of the
+// body.
+type testResponse struct {
+	*http.Response
+}
+
+func request(t *testing.T, method, url string, headers map[string]string) (testResponse, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, url, nil)
+	req, err := http.NewRequestWithContext(context.Background(), method, url, nil)
 	zhtest.AssertNoError(t, err)
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -122,12 +129,25 @@ func request(t *testing.T, method, url string, headers map[string]string) (*http
 	body, err := io.ReadAll(resp.Body)
 	zhtest.AssertNoError(t, err)
 	_ = resp.Body.Close()
-	return resp, string(body)
+	return testResponse{Response: resp}, string(body)
 }
 
-func get(t *testing.T, url string, headers map[string]string) (*http.Response, string) {
+func get(t *testing.T, url string, headers map[string]string) (testResponse, string) {
 	t.Helper()
 	return request(t, http.MethodGet, url, headers)
+}
+
+func post(t *testing.T, url, contentType, body string) testResponse {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(body))
+	zhtest.AssertNoError(t, err)
+	req.Header.Set(httpx.HeaderContentType, contentType)
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	_, err = io.Copy(io.Discard, resp.Body)
+	zhtest.AssertNoError(t, err)
+	_ = resp.Body.Close()
+	return testResponse{Response: resp}
 }
 
 func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
@@ -143,7 +163,7 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 }
 
 // assertOutcome checks the RFC 9211 Cache-Status parameters for an outcome.
-func assertOutcome(t *testing.T, resp *http.Response, outcome string) {
+func assertOutcome(t *testing.T, resp testResponse, outcome string) {
 	t.Helper()
 	value := resp.Header.Get(DefaultCacheStatusHeader)
 	if !cacheStatusHas(value, outcome) {
@@ -243,10 +263,8 @@ func TestBypassNonGET(t *testing.T) {
 	ts, store := newEdge(t, origin.Config.Handler, testConfig())
 
 	for range 2 {
-		resp, err := http.Post(ts.URL+"/write", httpx.MIMEApplicationJSON, strings.NewReader("{}"))
-		zhtest.AssertNoError(t, err)
+		resp := post(t, ts.URL+"/write", httpx.MIMEApplicationJSON, "{}")
 		assertOutcome(t, resp, StatusBypass)
-		_ = resp.Body.Close()
 	}
 
 	zhtest.AssertEqual(t, int32(2), hits.Load())
@@ -741,10 +759,8 @@ func TestInvalidationOnUnsafeMethod(t *testing.T) {
 	resp, _ = get(t, ts.URL+"/resource", nil)
 	assertOutcome(t, resp, StatusHit)
 
-	postResp, err := http.Post(ts.URL+"/resource", "text/plain", strings.NewReader("update"))
-	zhtest.AssertNoError(t, err)
+	postResp := post(t, ts.URL+"/resource", "text/plain", "update")
 	zhtest.AssertEqual(t, http.StatusOK, postResp.StatusCode)
-	_ = postResp.Body.Close()
 
 	resp, body = get(t, ts.URL+"/resource", nil)
 	assertOutcome(t, resp, StatusMiss)
@@ -770,10 +786,8 @@ func TestFailedUnsafeMethodDoesNotInvalidate(t *testing.T) {
 	resp, _ := get(t, ts.URL+"/resource", nil)
 	assertOutcome(t, resp, StatusHit)
 
-	postResp, err := http.Post(ts.URL+"/resource", "text/plain", strings.NewReader("update"))
-	zhtest.AssertNoError(t, err)
+	postResp := post(t, ts.URL+"/resource", "text/plain", "update")
 	zhtest.AssertEqual(t, http.StatusInternalServerError, postResp.StatusCode)
-	_ = postResp.Body.Close()
 
 	resp, _ = get(t, ts.URL+"/resource", nil)
 	assertOutcome(t, resp, StatusHit)
@@ -1166,7 +1180,7 @@ func TestSpanCacheStatus(t *testing.T) {
 	span := &testSpan{}
 
 	serve := func() {
-		req := httptest.NewRequest(http.MethodGet, "http://edge.example/asset", nil)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://edge.example/asset", nil)
 		req = req.WithContext(trace.ContextWithSpan(req.Context(), span))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
