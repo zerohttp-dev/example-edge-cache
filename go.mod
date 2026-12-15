@@ -3,13 +3,14 @@ module go.zerohttp.dev/example-edge-cache
 go 1.27.0
 
 require (
+	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.zerohttp.dev/config/v2 v2.0.0-rc.3
-	go.zerohttp.dev/contrib/middleware/tracer/otel/otlp/v2 v2.0.0-rc.5
+	go.zerohttp.dev/contrib/middleware/tracer/otel/otlp/v2 v2.0.0-rc.6
 	go.zerohttp.dev/contrib/storage/redis/v2 v2.0.0-rc.5
-	go.zerohttp.dev/zerohttp/v2 v2.0.0-rc.4
+	go.zerohttp.dev/zerohttp/v2 v2.0.0-rc.6
 )
 
 require (
@@ -65,6 +66,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
+	github.com/yuin/gopher-lua v1.1.2 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/otel v1.48.0 // indirect

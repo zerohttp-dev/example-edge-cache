@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,18 +21,23 @@ func main() {
 	ttl := flag.Duration("ttl", 5*time.Minute, "signature lifetime")
 	flag.Parse()
 
-	if *rawURL == "" || *secret == "" {
-		flag.Usage()
-		log.Fatal("--url and --secret (or EDGE_SIGNING_SECRET) are required")
-	}
-	if len(*secret) < 32 {
-		log.Fatal("--secret must be at least 32 bytes")
-	}
-
-	signer := signedurl.NewSigner(signedurl.Config{Secret: []byte(*secret)})
-	signed, err := signer.Sign(*rawURL, http.MethodGet, time.Now().Add(*ttl))
+	signed, err := sign(*rawURL, *secret, *ttl)
 	if err != nil {
+		flag.Usage()
 		log.Fatal(err)
 	}
 	fmt.Println(signed)
+}
+
+// sign validates the inputs and returns the signed URL.
+func sign(rawURL, secret string, ttl time.Duration) (string, error) {
+	if rawURL == "" || secret == "" {
+		return "", errors.New("--url and --secret (or EDGE_SIGNING_SECRET) are required")
+	}
+	if len(secret) < 32 {
+		return "", errors.New("--secret must be at least 32 bytes")
+	}
+
+	signer := signedurl.NewSigner(signedurl.Config{Secret: []byte(secret)})
+	return signer.Sign(rawURL, http.MethodGet, time.Now().Add(ttl))
 }
