@@ -1,5 +1,6 @@
 # zerohttp-example-edge-cache
 
+[![CI](https://github.com/zerohttp-dev/example-edge-cache/actions/workflows/test.yaml/badge.svg)](https://github.com/zerohttp-dev/example-edge-cache/actions/workflows/test.yaml)
 [![Coverage Status](https://coveralls.io/repos/github/zerohttp-dev/example-edge-cache/badge.svg?branch=master)](https://coveralls.io/github/zerohttp-dev/example-edge-cache?branch=master)
 
 An HTTP edge cache example built with [zerohttp](https://github.com/zerohttp-dev/zerohttp). It is a caching reverse proxy backed by Redis whose policy comes from the origin's HTTP caching headers, not a static TTL.
