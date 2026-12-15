@@ -47,10 +47,18 @@ func main() {
 	name := flag.String("name", "origin", "origin instance name")
 	flag.Parse()
 
-	var requests atomic.Int64
+	log.Fatal(newApp(*bindAddr, *name).Start(context.Background()))
+}
 
+// newApp builds the demo origin. name identifies the instance in responses.
+func newApp(bindAddr, name string) *zh.Server {
+	var requests atomic.Int64
+	return newAppWithRequests(bindAddr, name, &requests)
+}
+
+func newAppWithRequests(bindAddr, name string, requests *atomic.Int64) *zh.Server {
 	app := zh.New(zh.Config{
-		HTTP: zh.HTTPConfig{Server: &http.Server{Addr: *bindAddr}},
+		HTTP: zh.HTTPConfig{Server: &http.Server{Addr: bindAddr}},
 	})
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -116,10 +124,10 @@ func main() {
 				Secure:   true,
 			})
 		}
-		w.Header().Set("X-Origin", *name)
+		w.Header().Set("X-Origin", name)
 
 		payload := zh.M{
-			"origin":          *name,
+			"origin":          name,
 			"path":            r.URL.Path,
 			"query":           r.URL.RawQuery,
 			"origin_requests": requests.Add(1),
@@ -143,7 +151,7 @@ func main() {
 	app.DELETE("/{path...}", handler)
 	app.OPTIONS("/{path...}", handler)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 // notModified evaluates the request's conditional headers against the static
