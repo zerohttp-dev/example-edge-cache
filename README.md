@@ -73,10 +73,6 @@ Each URL has a small metadata record containing the origin's `Vary` list. Respon
 
 ## Quick start
 
-While zerohttp v2 is unreleased, clone `zerohttp`, `config`, and `contrib` next
-to this repository and run `make workspace` before the Go targets. Set
-`ZEROHTTP_DIR`, `CONFIG_DIR`, and `CONTRIB_DIR` to use different locations.
-
 ```bash
 # terminal 1: Redis
 docker run --rm -p 6379:6379 redis:8-alpine
@@ -203,16 +199,6 @@ curl -s localhost:8080/asset
 ```
 
 Compose runs the edge, one demo origin, and Redis. The edge serves clients on `:8080`. Metrics and the purge listener bind to loopback inside the container and are not published by default; set `EDGE_METRICS_ADDR=0.0.0.0:9090` or `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the matching port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
-
-While zerohttp v2 is unreleased, the image needs the local checkouts inside the
-build context. Clone `zerohttp`, `config`, and `contrib` into `.deps/`
-(`.deps/zerohttp`, `.deps/config`, `.deps/contrib`), then generate the
-workspace with relative paths before building:
-
-```bash
-make workspace ZEROHTTP_DIR=./.deps/zerohttp CONFIG_DIR=./.deps/config CONTRIB_DIR=./.deps/contrib
-docker compose up --build
-```
 
 ## Notes
 
