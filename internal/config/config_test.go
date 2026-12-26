@@ -146,6 +146,41 @@ func TestDefault(t *testing.T) {
 	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.PurgeTimeout)
 }
 
+func TestApplyDefaultsFromEmptyConfig(t *testing.T) {
+	cfg := &Config{}
+	cfg.applyDefaults()
+
+	zhtest.AssertEqual(t, ":8080", cfg.Server.BindAddr)
+	zhtest.AssertEqual(t, 30*time.Second, cfg.Server.ShutdownTimeout)
+	zhtest.AssertEqual(t, "localhost:6379", cfg.Redis.Addr)
+	zhtest.AssertEqual(t, "edge:", cfg.Redis.KeyPrefix)
+	zhtest.AssertEqual(t, time.Minute, cfg.Cache.DefaultTTL)
+	zhtest.AssertEqual(t, int64(10<<20), cfg.Cache.MaxObjectBytes)
+	zhtest.AssertEqual(t, "cache:", cfg.Cache.KeyPrefix)
+	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.LockTTL)
+	zhtest.AssertEqual(t, httpx.CacheControlPublic+", "+httpx.CacheControlMaxAge+"=60", cfg.Cache.CacheControl)
+	zhtest.AssertEqual(t, "Cache-Status", cfg.Cache.CacheStatusHeader)
+	zhtest.AssertEqual(t, []string{httpx.HeaderAuthorization, httpx.HeaderCookie}, cfg.Cache.BypassRequestHeaders)
+	zhtest.AssertEqual(t, []string{httpx.HeaderAcceptEncoding, httpx.HeaderAcceptLanguage}, cfg.Cache.Vary)
+	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.RefreshTimeout)
+	zhtest.AssertEqual(t, []string{"http://localhost:8081"}, cfg.Origin.URLs)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Origin.Timeout)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Origin.HealthCheck.Interval)
+	zhtest.AssertEqual(t, 2*time.Second, cfg.Origin.HealthCheck.Timeout)
+	zhtest.AssertEqual(t, "/health", cfg.Origin.HealthCheck.Path)
+	zhtest.AssertEqual(t, "127.0.0.1:8082", cfg.Admin.Addr)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.ReadHeaderTimeout)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Admin.ReadTimeout)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Admin.WriteTimeout)
+	zhtest.AssertEqual(t, 60*time.Second, cfg.Admin.IdleTimeout)
+	zhtest.AssertEqual(t, int64(1<<20), cfg.Admin.MaxBodyBytes)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.PurgeTimeout)
+	zhtest.AssertEqual(t, AppName, cfg.OTel.ServiceName)
+	zhtest.AssertEqual(t, "grpc", cfg.OTel.Protocol)
+	zhtest.AssertEqual(t, "localhost:4317", cfg.OTel.Endpoint)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.OTel.ExportInterval)
+}
+
 func TestLoad_ConfigFile(t *testing.T) {
 	withConfigFile(t, validConfig)
 	withArgs(t)
