@@ -15,7 +15,6 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	zcotlp "go.zerohttp.dev/contrib/middleware/tracer/otel/otlp/v2"
 	zcstorage "go.zerohttp.dev/contrib/storage/redis/v2"
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/healthcheck"
@@ -24,7 +23,6 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/reverseproxy"
 	"go.zerohttp.dev/zerohttp/v2/middleware/signedurl"
 	"go.zerohttp.dev/zerohttp/v2/middleware/tracer"
-	"go.zerohttp.dev/zerohttp/v2/trace"
 
 	"go.zerohttp.dev/example-edge-cache/internal/config"
 	"go.zerohttp.dev/example-edge-cache/internal/edgecache"
@@ -50,11 +48,16 @@ func main() {
 }
 
 func run(cfg *config.Config) (runErr error) {
-	tracerImpl, shutdownTracer, err := setupTracer(cfg)
+	obs, err := setupObservability(context.Background(), cfg)
 	if err != nil {
 		return err
 	}
-	defer shutdownTracer()
+	defer func() { runErr = errors.Join(runErr, obs.close()) }()
+
+	if cfg.OTel.Enabled {
+		log.Printf("OpenTelemetry enabled (service=%s, protocol=%s, endpoint=%s, export_interval=%s, insecure=%t)",
+			cfg.OTel.ServiceName, cfg.OTel.Protocol, cfg.OTel.Endpoint, cfg.OTel.ExportInterval, cfg.OTel.Insecure)
+	}
 
 	redisClient, err := setupRedis(cfg.Redis)
 	if err != nil {
@@ -72,7 +75,7 @@ func run(cfg *config.Config) (runErr error) {
 	}
 
 	var transport http.RoundTripper
-	if cfg.Tracer.Enabled {
+	if cfg.OTel.Enabled {
 		transport = otelhttp.NewTransport(http.DefaultTransport)
 	} else {
 		transport = http.DefaultTransport
@@ -100,7 +103,7 @@ func run(cfg *config.Config) (runErr error) {
 		handler = signer.Middleware()(handler)
 	}
 
-	app := newApp(cfg, handler, redisClient, tracerImpl)
+	app := newApp(cfg, handler, redisClient, obs)
 	admin := newAdmin(cfg.Admin, mw)
 
 	errCh := make(chan error, 2)
@@ -135,42 +138,30 @@ func run(cfg *config.Config) (runErr error) {
 	}
 }
 
-func setupTracer(cfg *config.Config) (trace.Tracer, func(), error) {
-	if !cfg.Tracer.Enabled {
-		return nil, func() {}, nil
-	}
-	tracerImpl, shutdown, err := zcotlp.NewGRPC(context.Background(), zcotlp.Config{
-		ServiceName: cfg.Tracer.ServiceName,
-		Endpoint:    cfg.Tracer.Endpoint,
-		Insecure:    cfg.Tracer.Insecure,
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("setup tracer: %w", err)
-	}
-	return tracerImpl, func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = shutdown(shutdownCtx)
-	}, nil
-}
-
-func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client, tracerImpl trace.Tracer) *zh.Server {
-	metricsAddr := cfg.Metrics.Addr
+func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client, obs *observability) *zh.Server {
 	httpServer := zh.DefaultHTTPServer()
 	httpServer.Addr = cfg.Server.BindAddr
+	observerSet := obs != nil && obs.observer != nil
 	appCfg := zh.Config{
 		HTTP: zh.HTTPConfig{Server: httpServer},
 		Metrics: metrics.Config{
-			Enabled:       new(true),
-			Endpoint:      "/metrics",
-			ServerAddr:    &metricsAddr,
+			Enabled:       new(observerSet),
 			ExcludedPaths: []string{"/livez", "/readyz", "/startupz"},
 		},
 	}
-	if tracerImpl != nil {
-		appCfg.Tracer = tracer.Config{TracerField: tracerImpl}
+	if obs != nil {
+		appCfg.Metrics.Observer = obs.observer
+		if obs.logger != nil {
+			appCfg.Logger = obs.logger
+		}
+		if obs.tracer != nil {
+			appCfg.Tracer = tracer.Config{TracerField: obs.tracer}
+		}
 	}
 	app := zh.New(appCfg)
+	if obs != nil && obs.registry != nil {
+		app.Use(withMetricsRegistry(obs.registry))
+	}
 
 	healthcheck.New(app, healthcheck.Config{
 		ReadinessHandler: readinessHandler(cfg, redisClient),

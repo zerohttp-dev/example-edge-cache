@@ -10,6 +10,11 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	otelregistry "go.zerohttp.dev/contrib/metrics/otel/registry/v2"
+	otelmetrics "go.zerohttp.dev/contrib/metrics/otel/v2"
+	zhmetrics "go.zerohttp.dev/zerohttp/v2/metrics"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 
 	"go.zerohttp.dev/example-edge-cache/internal/config"
@@ -26,7 +31,6 @@ func testRedis(t *testing.T) *redis.Client {
 func testEdgeConfig(originURL string) *config.Config {
 	cfg := config.Default()
 	cfg.Server.BindAddr = "localhost:0"
-	cfg.Metrics.Addr = "127.0.0.1:0"
 	cfg.Origin.URLs = []string{originURL}
 	cfg.Origin.HealthCheck.Path = "/health"
 	cfg.Origin.HealthCheck.Timeout = time.Second
@@ -42,35 +46,79 @@ func healthyOrigin(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func TestSetupTracerDisabled(t *testing.T) {
-	tracerImpl, shutdown, err := setupTracer(&config.Config{})
+func TestSetupObservabilityDisabled(t *testing.T) {
+	obs, err := setupObservability(context.Background(), config.Default())
 	zhtest.AssertNoError(t, err)
-	zhtest.AssertNil(t, tracerImpl)
-	zhtest.AssertNotNil(t, shutdown)
-	shutdown()
+	zhtest.AssertNotNil(t, obs.logger)
+	zhtest.AssertNil(t, obs.tracer)
+	zhtest.AssertNil(t, obs.observer)
+	zhtest.AssertNil(t, obs.registry)
+	zhtest.AssertNoError(t, obs.close())
 }
 
-func TestSetupTracerInvalidConfig(t *testing.T) {
+func TestSetupObservabilityInvalidConfig(t *testing.T) {
 	cfg := config.Default()
-	cfg.Tracer.Enabled = true
-	cfg.Tracer.ServiceName = ""
+	cfg.OTel.Enabled = true
+	cfg.OTel.ServiceName = ""
 
-	_, _, err := setupTracer(cfg)
+	_, err := setupObservability(context.Background(), cfg)
 	if err == nil {
 		t.Fatal("expected configuration error")
 	}
 }
 
-func TestSetupTracerEnabled(t *testing.T) {
+func TestSetupObservabilityUnsupportedProtocol(t *testing.T) {
 	cfg := config.Default()
-	cfg.Tracer.Enabled = true
-	cfg.Tracer.Endpoint = "127.0.0.1:1"
+	cfg.OTel.Enabled = true
+	cfg.OTel.Protocol = "udp"
 
-	tracerImpl, shutdown, err := setupTracer(cfg)
+	_, err := setupObservability(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("expected unsupported protocol error")
+	}
+}
+
+func TestSetupObservabilityHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg := config.Default()
+	cfg.OTel.Enabled = true
+	cfg.OTel.Protocol = "http"
+	cfg.OTel.Endpoint = strings.TrimPrefix(server.URL, "http://")
+	cfg.OTel.ExportInterval = 100 * time.Millisecond
+	cfg.OTel.Insecure = true
+
+	obs, err := setupObservability(context.Background(), cfg)
 	zhtest.AssertNoError(t, err)
-	zhtest.AssertNotNil(t, tracerImpl)
-	zhtest.AssertNotNil(t, shutdown)
-	shutdown()
+	zhtest.AssertNotNil(t, obs.logger)
+	zhtest.AssertNotNil(t, obs.tracer)
+	zhtest.AssertNotNil(t, obs.observer)
+	zhtest.AssertNotNil(t, obs.registry)
+	zhtest.AssertNoError(t, obs.close())
+}
+
+func TestNormalizeProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"", "grpc"},
+		{"grpc", "grpc"},
+		{" GRPC ", "grpc"},
+		{"http", "http"},
+		{"HTTP", "http"},
+	} {
+		got, err := normalizeProtocol(tc.in)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, tc.want, got)
+	}
+	if _, err := normalizeProtocol("udp"); err == nil {
+		t.Fatal("expected unsupported protocol error")
+	}
 }
 
 func TestSetupRedis(t *testing.T) {
@@ -202,7 +250,7 @@ func TestNewApp(t *testing.T) {
 		w.Header().Set("X-Proxied", "true")
 		_, _ = w.Write([]byte("proxied"))
 	})
-	app := newApp(cfg, proxied, client, nil)
+	app := newApp(cfg, proxied, client, &observability{})
 
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
 		w := zhtest.Serve(app, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
@@ -219,19 +267,58 @@ func TestNewApp(t *testing.T) {
 	zhtest.AssertWith(t, w).IsSuccess()
 }
 
-func TestRunTracerError(t *testing.T) {
+func TestNewAppMetricsObserverAndRegistry(t *testing.T) {
+	reader := metric.NewManualReader()
+	mp := metric.NewMeterProvider(metric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	observer, err := otelmetrics.NewObserver(otelmetrics.Config{MeterProvider: mp})
+	zhtest.AssertNoError(t, err)
+	registry, err := otelregistry.NewRegistry(otelregistry.RegistryConfig{
+		MeterProvider: mp,
+		Reader:        reader,
+		Ignore:        zhmetrics.BuiltinHTTPMetricNames(),
+	})
+	zhtest.AssertNoError(t, err)
+
+	client := testRedis(t)
+	cfg := testEdgeConfig("http://127.0.0.1:1")
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		zhmetrics.SafeRegistry(zhmetrics.GetRegistry(r.Context())).
+			Counter("edge_cache_requests_total", "result").
+			WithLabelValues("hit").
+			Inc()
+		w.WriteHeader(http.StatusOK)
+	})
+	app := newApp(cfg, handler, client, &observability{observer: observer, registry: registry})
+
+	w := zhtest.Serve(app, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/asset", nil))
+	zhtest.AssertWith(t, w).IsSuccess()
+
+	var rm metricdata.ResourceMetrics
+	zhtest.AssertNoError(t, reader.Collect(context.Background(), &rm))
+	names := make(map[string]bool)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			names[m.Name] = true
+		}
+	}
+	zhtest.AssertTrue(t, names["http.server.request.duration"])
+	zhtest.AssertTrue(t, names["edge_cache_requests_total"])
+}
+
+func TestRunObservabilityError(t *testing.T) {
 	cfg := config.Default()
-	cfg.Tracer.Enabled = true
-	cfg.Tracer.ServiceName = ""
+	cfg.OTel.Enabled = true
+	cfg.OTel.ServiceName = ""
 
 	if err := run(cfg); err == nil {
-		t.Fatal("expected tracer configuration error")
+		t.Fatal("expected observability configuration error")
 	}
 }
 
 func TestRunRedisError(t *testing.T) {
 	cfg := config.Default()
-	cfg.Tracer.Enabled = false
 	cfg.Redis.Addr = "127.0.0.1:1"
 
 	if err := run(cfg); err == nil {

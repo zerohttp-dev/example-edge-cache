@@ -41,9 +41,10 @@ An HTTP edge cache example built with [zerohttp](https://github.com/zerohttp-dev
 
 ### Operations
 
-- OpenTelemetry tracing over OTLP gRPC, with `cache.status` span attributes and traced upstream requests.
-- Readiness checks cover Redis and origin health; Prometheus metrics listen on a dedicated port.
-- Distroless container image and Compose demo.
+- Structured JSON logs with `trace_id` and `span_id` correlation.
+- Optional OpenTelemetry logs, HTTP RED metrics, custom cache metrics, and traces over OTLP/gRPC or OTLP/HTTP, with `cache.status` span attributes and traced upstream requests.
+- Readiness checks cover Redis and origin health.
+- Distroless container image and Compose demo with Grafana LGTM.
 
 `Cache-Status` (RFC 9211) reports the outcome:
 
@@ -63,8 +64,8 @@ client ──► edge (zerohttp)
               ├── signed URL validation (optional)
               ├── cache middleware (zerohttp): origin directives → Vary → Redis
               │     hit / fwd / stale outcomes
-              ├── reverse proxy ──► origin pool (otelhttp when tracing is on)
-              ├── OTLP gRPC traces, :9090/metrics
+              ├── reverse proxy ──► origin pool (otelhttp when OTel is on)
+              ├── OTLP logs, metrics, and traces
               └── /livez, /readyz, /startupz
 operator ──► :8082/purge (bearer token)
 ```
@@ -103,7 +104,6 @@ curl -si 'localhost:8080/asset?no-store=1' | grep -i cache-status   # fwd=bypass
 curl -si -H 'Authorization: Bearer t' localhost:8080/asset | grep -i cache-status  # fwd=bypass
 
 curl -s localhost:8080/readyz
-curl -s localhost:9090/metrics | grep edge_cache
 ```
 
 The demo origin shapes response headers with query parameters: `?max-age=30`, `?s-maxage=30`, `?no-store=1`, `?no-cache=1`, `?private=1`, `?must-revalidate=1`, `?swr=30`, `?sie=30`, `?age=30`, `?expires=30`, `?vary=Accept-Language`, `?etag=1`, `?last-modified=1`, `?tags=home,assets`, `?gzip=1`, `?set-cookie=1`, `?fail=1`, `?delay=200ms`.
@@ -144,14 +144,23 @@ curl -si "$SIGNED" | grep -i cache-status
 
 The secret must be at least 32 bytes. Signatures bind the method, host, path, the query without `exp`/`sig`, and the expiry, using the core [`middleware/signedurl`](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2/middleware/signedurl) package. Verified signed responses carry `Cache-Control: no-store`, so the edge cache forwards each request to the origin instead of storing the response. This keeps a shared cache from serving a signed response after its signature expires.
 
-## Tracing
+## Observability
+
+Logs are always written to stdout as JSON, with `trace_id` and `span_id` added when a request has an active span. When `otel.enabled` is true, the edge also exports:
+
+- logs over OTLP/gRPC or OTLP/HTTP
+- standard OpenTelemetry HTTP server metrics over OTLP/gRPC or OTLP/HTTP, including request duration, request and response body sizes, and active requests
+- the cache custom metric `edge_cache_requests_total` with its `result` label, plus core cache middleware metrics
+- traces over OTLP/gRPC or OTLP/HTTP
 
 ```bash
-EDGE_TRACER_ENABLED=true EDGE_TRACER_ENDPOINT=localhost:4317 \
-  go run ./cmd/edge --config config.example.toml
+EDGE_OTEL_ENABLED=true EDGE_OTEL_ENDPOINT=localhost:4317 \
+  EDGE_OTEL_INSECURE=true go run ./cmd/edge --config config.example.toml
 ```
 
-Every request produces a server span, upstream requests are traced through `otelhttp`, and the cache outcome is recorded as the `cache.status` span attribute (`hit`, `miss`, `bypass`, `stale`, `revalidated`).
+Every request produces a server span, upstream requests are traced through `otelhttp`, and the cache outcome is recorded as the `cache.status` span attribute (`hit`, `miss`, `bypass`, `stale`, `revalidated`). Custom cache metrics flow through the OpenTelemetry registry adapter, so no Prometheus `/metrics` endpoint is exposed.
+
+In the Compose stack, all three signals go to Grafana LGTM, which includes an OpenTelemetry Collector, Prometheus, Tempo, Loki, and Grafana. Open http://localhost:3000 to view the provisioned classic RED metrics dashboard and explore logs, traces, and custom `edge_cache_requests_total` metrics. The named `lgtm-data` volume persists telemetry under `/data`.
 
 ## Configuration
 
@@ -161,11 +170,12 @@ Configuration is TOML. The file is selected by `--config`, then `EDGE_CONFIG`, t
 |---|---|---|
 | `server.bind_addr` | HTTP listen address | `:8080` |
 | `server.shutdown_timeout` | Graceful shutdown timeout | `30s` |
-| `metrics.addr` | Prometheus listener; loopback by default | `127.0.0.1:9090` |
-| `tracer.enabled` | Enable OpenTelemetry tracing | `false` |
-| `tracer.service_name` | OpenTelemetry service name | `edge` |
-| `tracer.endpoint` | OTLP gRPC endpoint | `localhost:4317` |
-| `tracer.insecure` | Disable TLS for the OTLP connection | `true` |
+| `otel.enabled` | Enable OpenTelemetry logs, metrics, and traces | `false` |
+| `otel.service_name` | OpenTelemetry service name | `edge` |
+| `otel.protocol` | OTLP transport, `grpc` or `http` | `grpc` |
+| `otel.endpoint` | OTLP collector address | `localhost:4317` |
+| `otel.export_interval` | Batch export interval for logs, metrics, and traces | `5s` |
+| `otel.insecure` | Disable TLS for the OTLP connection | `false` |
 | `redis.addr` | Redis address | `localhost:6379` |
 | `redis.key_prefix` | Redis key prefix | `edge:` |
 | `cache.default_ttl` | Freshness when the origin sends no caching headers; also the revalidation horizon | `60s` |
@@ -187,7 +197,8 @@ Configuration priority: flags > `EDGE_*` environment variables > config file > d
 
 ## Production settings
 
-- Keep `metrics.addr` and `admin.addr` on loopback. If a scraper or operator must reach them remotely, override the addresses explicitly and restrict access with network policy; never publish the purge listener to the internet.
+- Keep `admin.addr` on loopback. If an operator must reach the purge listener remotely, override the address explicitly and restrict access with network policy; never publish the purge listener to the internet.
+- When exporting to a remote collector, leave `otel.insecure` false so TLS is verified. Use plaintext OTLP only for local or trusted collectors.
 - Set `EDGE_ADMIN_TOKEN` and `EDGE_SIGNED_URLS_SECRET` from a secret manager or deployment configuration. The values in `config.example.toml` are placeholders, not credentials. Do not commit real secrets.
 - The bundled configs serve plain HTTP. Terminate TLS in front of the edge or at the edge, and protect Redis with authentication and a private network.
 
@@ -198,7 +209,7 @@ docker compose up --build
 curl -s localhost:8080/asset
 ```
 
-Compose runs the edge, one demo origin, and Redis. The edge serves clients on `:8080`. Metrics and the purge listener bind to loopback inside the container and are not published by default; set `EDGE_METRICS_ADDR=0.0.0.0:9090` or `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the matching port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
+Compose runs the edge, one demo origin, Redis, and Grafana LGTM. The edge serves clients on `:8080` and exports logs, metrics, and traces to `lgtm:4317`. Open http://localhost:3000 for Grafana. The purge listener binds to loopback inside the container and is not published by default; set `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
 
 ## Notes
 

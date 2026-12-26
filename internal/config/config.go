@@ -23,8 +23,7 @@ var ErrHelp = zcconfig.ErrHelp
 // Config is the edge cache configuration.
 type Config struct {
 	Server     ServerConfig    `mapstructure:"server"`
-	Metrics    MetricsConfig   `mapstructure:"metrics"`
-	Tracer     TracerConfig    `mapstructure:"tracer"`
+	OTel       OTelConfig      `mapstructure:"otel"`
 	Redis      RedisConfig     `mapstructure:"redis"`
 	Cache      CacheConfig     `mapstructure:"cache"`
 	Origin     OriginConfig    `mapstructure:"origin"`
@@ -35,12 +34,15 @@ type Config struct {
 	Healthcheck bool `mapstructure:"-"`
 }
 
-// TracerConfig holds OpenTelemetry tracing configuration.
-type TracerConfig struct {
-	Enabled     bool   `mapstructure:"enabled" flag:"tracer-enabled" usage:"Enable OpenTelemetry tracing"`
-	ServiceName string `mapstructure:"service_name" flag:"tracer-service-name" usage:"OpenTelemetry service name"`
-	Endpoint    string `mapstructure:"endpoint" flag:"tracer-endpoint" usage:"OTLP gRPC endpoint"`
-	Insecure    bool   `mapstructure:"insecure" flag:"tracer-insecure" usage:"Use an insecure OTLP connection"`
+// OTelConfig holds OpenTelemetry export settings shared by logs, metrics,
+// and traces.
+type OTelConfig struct {
+	Enabled        bool          `mapstructure:"enabled" flag:"otel-enabled" usage:"enable OpenTelemetry logs, metrics, and traces"`
+	ServiceName    string        `mapstructure:"service_name" flag:"otel-service-name" usage:"OpenTelemetry service name"`
+	Protocol       string        `mapstructure:"protocol" flag:"otel-protocol" usage:"OTLP protocol (grpc or http)"`
+	Endpoint       string        `mapstructure:"endpoint" flag:"otel-endpoint" usage:"OTLP collector address"`
+	ExportInterval time.Duration `mapstructure:"export_interval" flag:"otel-export-interval" usage:"telemetry export interval"`
+	Insecure       bool          `mapstructure:"insecure" flag:"otel-insecure" usage:"disable TLS for OTLP"`
 }
 
 // SignedURLConfig configures HMAC-signed URL validation.
@@ -60,11 +62,6 @@ type AdminConfig struct {
 type ServerConfig struct {
 	BindAddr        string        `mapstructure:"bind_addr" flag:"bind-addr" usage:"HTTP server address"`
 	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout" flag:"shutdown-timeout" usage:"Shutdown timeout"`
-}
-
-// MetricsConfig holds Prometheus metrics configuration.
-type MetricsConfig struct {
-	Addr string `mapstructure:"addr" flag:"metrics-addr" usage:"Prometheus metrics listener address"`
 }
 
 // RedisConfig holds Redis connection configuration.
@@ -104,7 +101,9 @@ type HealthCheckConfig struct {
 const (
 	defaultBindAddr        = ":8080"
 	defaultShutdownTimeout = 30 * time.Second
-	defaultMetricsAddr     = "127.0.0.1:9090"
+	defaultOTelProtocol    = "grpc"
+	defaultOTelEndpoint    = "localhost:4317"
+	defaultOTelInterval    = 5 * time.Second
 	defaultRedisAddr       = "localhost:6379"
 	defaultRedisKeyPrefix  = "edge:"
 	defaultTTL             = time.Minute
@@ -117,7 +116,6 @@ const (
 	defaultHealthTimeout   = 2 * time.Second
 	defaultHealthPath      = "/health"
 	defaultAdminAddr       = "127.0.0.1:8082"
-	defaultTracerEndpoint  = "localhost:4317"
 )
 
 // Default returns the default configuration.
@@ -127,13 +125,11 @@ func Default() *Config {
 			BindAddr:        defaultBindAddr,
 			ShutdownTimeout: defaultShutdownTimeout,
 		},
-		Metrics: MetricsConfig{
-			Addr: defaultMetricsAddr,
-		},
-		Tracer: TracerConfig{
-			ServiceName: AppName,
-			Endpoint:    defaultTracerEndpoint,
-			Insecure:    true,
+		OTel: OTelConfig{
+			ServiceName:    AppName,
+			Protocol:       defaultOTelProtocol,
+			Endpoint:       defaultOTelEndpoint,
+			ExportInterval: defaultOTelInterval,
 		},
 		Redis: RedisConfig{
 			Addr:      defaultRedisAddr,
@@ -209,9 +205,6 @@ func (c *Config) applyDefaults() {
 	if c.Server.ShutdownTimeout <= 0 {
 		c.Server.ShutdownTimeout = defaultShutdownTimeout
 	}
-	if c.Metrics.Addr == "" {
-		c.Metrics.Addr = defaultMetricsAddr
-	}
 	if c.Redis.Addr == "" {
 		c.Redis.Addr = defaultRedisAddr
 	}
@@ -258,11 +251,17 @@ func (c *Config) applyDefaults() {
 	if c.Admin.Addr == "" {
 		c.Admin.Addr = defaultAdminAddr
 	}
-	if c.Tracer.Endpoint == "" {
-		c.Tracer.Endpoint = defaultTracerEndpoint
+	if c.OTel.ServiceName == "" {
+		c.OTel.ServiceName = AppName
 	}
-	if c.Tracer.ServiceName == "" {
-		c.Tracer.ServiceName = AppName
+	if c.OTel.Protocol == "" {
+		c.OTel.Protocol = defaultOTelProtocol
+	}
+	if c.OTel.Endpoint == "" {
+		c.OTel.Endpoint = defaultOTelEndpoint
+	}
+	if c.OTel.ExportInterval <= 0 {
+		c.OTel.ExportInterval = defaultOTelInterval
 	}
 }
 
@@ -275,9 +274,6 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("server.shutdown_timeout must be positive"))
-	}
-	if c.Metrics.Addr == "" {
-		errs = append(errs, errors.New("metrics.addr is required"))
 	}
 	if c.Redis.Addr == "" {
 		errs = append(errs, errors.New("redis.addr is required"))
@@ -319,8 +315,13 @@ func (c *Config) Validate() error {
 	if c.Admin.Addr == "" {
 		errs = append(errs, errors.New("admin.addr is required"))
 	}
-	if c.Tracer.Enabled && c.Tracer.Endpoint == "" {
-		errs = append(errs, errors.New("tracer.endpoint is required when tracing is enabled"))
+	switch strings.ToLower(strings.TrimSpace(c.OTel.Protocol)) {
+	case "", "grpc", "http":
+	default:
+		errs = append(errs, fmt.Errorf("otel.protocol %q is unsupported (use grpc or http)", c.OTel.Protocol))
+	}
+	if c.OTel.Enabled && c.OTel.Endpoint == "" {
+		errs = append(errs, errors.New("otel.endpoint is required when otel.enabled is true"))
 	}
 
 	return errors.Join(errs...)
