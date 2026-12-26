@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,8 +14,59 @@ import (
 	zhcache "go.zerohttp.dev/zerohttp/v2/middleware/cache"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 
+	"go.zerohttp.dev/example-edge-cache/internal/config"
 	"go.zerohttp.dev/example-edge-cache/internal/edgecache"
 )
+
+func TestNewAdminDisabled(t *testing.T) {
+	if got := newAdmin(config.AdminConfig{}, testAdmin(t, edgecache.Config{})); got != nil {
+		t.Fatalf("newAdmin = %v, want nil without a token", got)
+	}
+}
+
+func TestAdminLifecycle(t *testing.T) {
+	var lc net.ListenConfig
+	lis, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	addr := lis.Addr().String()
+	zhtest.AssertNoError(t, lis.Close())
+
+	admin := newAdmin(config.AdminConfig{Addr: addr, Token: "token"}, testAdmin(t, edgecache.Config{}))
+	zhtest.AssertNotNil(t, admin)
+
+	done := make(chan error, 1)
+	go func() { done <- admin.Start() }()
+
+	dialer := net.Dialer{Timeout: 50 * time.Millisecond}
+	var conn net.Conn
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		conn, err = dialer.DialContext(context.Background(), "tcp", addr)
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertNoError(t, conn.Close())
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	zhtest.AssertNoError(t, admin.Shutdown(ctx))
+	zhtest.AssertNoError(t, <-done)
+}
+
+func TestAdminStartError(t *testing.T) {
+	var lc net.ListenConfig
+	lis, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = lis.Close() }()
+
+	admin := newAdmin(config.AdminConfig{Addr: lis.Addr().String(), Token: "token"}, testAdmin(t, edgecache.Config{}))
+	zhtest.AssertNotNil(t, admin)
+	if err := admin.Start(); err == nil {
+		t.Fatal("expected listen error")
+	}
+}
 
 func TestAuthorized(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, purgePath, nil)

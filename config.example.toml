@@ -2,15 +2,22 @@
 bind_addr = ":8080"
 shutdown_timeout = "30s"
 
-[metrics]
-# Bound to loopback. Keep it local, or expose it only on a trusted network.
-addr = "127.0.0.1:9090"
-
-[tracer]
+[otel]
+# OpenTelemetry export over OTLP for structured logs, HTTP RED metrics
+# (request duration, body sizes, and active requests), custom cache metrics,
+# and traces. compose.yaml enables it and sends all three signals to Grafana
+# LGTM.
 enabled = false
-service_name = "edge"
+# Defaults to config.AppName. Override only if the service needs a different
+# name.
+# service_name = "edge"
+# OTLP transport: "grpc" or "http". Use port 4317 for gRPC and 4318 for HTTP.
+protocol = "grpc"
 endpoint = "localhost:4317"
-insecure = true
+# Batch export interval for logs, metrics, and traces.
+export_interval = "5s"
+# Disable TLS for the OTLP connection. Set true for a plaintext local collector.
+insecure = false
 
 [redis]
 addr = "localhost:6379"

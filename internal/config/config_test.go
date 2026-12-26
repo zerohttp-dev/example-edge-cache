@@ -24,8 +24,13 @@ const validConfig = `
 bind_addr = "127.0.0.1:9099"
 shutdown_timeout = "10s"
 
-[metrics]
-addr = "127.0.0.1:9091"
+[otel]
+enabled = true
+service_name = "edge-file"
+protocol = "http"
+endpoint = "collector:4318"
+export_interval = "15s"
+insecure = true
 
 [redis]
 addr = "localhost:6380"
@@ -68,8 +73,8 @@ func isolate(t *testing.T) string {
 	for _, key := range []string{
 		"CONFIG",
 		"SERVER_BIND_ADDR", "SERVER_SHUTDOWN_TIMEOUT",
-		"METRICS_ADDR",
-		"TRACER_ENABLED", "TRACER_SERVICE_NAME", "TRACER_ENDPOINT", "TRACER_INSECURE",
+		"OTEL_ENABLED", "OTEL_SERVICE_NAME", "OTEL_PROTOCOL", "OTEL_ENDPOINT",
+		"OTEL_EXPORT_INTERVAL", "OTEL_INSECURE",
 		"REDIS_ADDR", "REDIS_USERNAME", "REDIS_PASSWORD", "REDIS_DB", "REDIS_KEY_PREFIX",
 		"CACHE_DEFAULT_TTL", "CACHE_MAX_OBJECT_BYTES", "CACHE_CACHE_CONTROL",
 		"CACHE_CACHE_STATUS_HEADER", "CACHE_BYPASS_REQUEST_HEADERS", "CACHE_VARY",
@@ -103,11 +108,12 @@ func TestDefault(t *testing.T) {
 
 	zhtest.AssertEqual(t, ":8080", cfg.Server.BindAddr)
 	zhtest.AssertEqual(t, 30*time.Second, cfg.Server.ShutdownTimeout)
-	zhtest.AssertEqual(t, "127.0.0.1:9090", cfg.Metrics.Addr)
-	zhtest.AssertFalse(t, cfg.Tracer.Enabled)
-	zhtest.AssertEqual(t, AppName, cfg.Tracer.ServiceName)
-	zhtest.AssertEqual(t, "localhost:4317", cfg.Tracer.Endpoint)
-	zhtest.AssertTrue(t, cfg.Tracer.Insecure)
+	zhtest.AssertFalse(t, cfg.OTel.Enabled)
+	zhtest.AssertEqual(t, AppName, cfg.OTel.ServiceName)
+	zhtest.AssertEqual(t, "grpc", cfg.OTel.Protocol)
+	zhtest.AssertEqual(t, "localhost:4317", cfg.OTel.Endpoint)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.OTel.ExportInterval)
+	zhtest.AssertFalse(t, cfg.OTel.Insecure)
 	zhtest.AssertEqual(t, "localhost:6379", cfg.Redis.Addr)
 	zhtest.AssertEqual(t, "edge:", cfg.Redis.KeyPrefix)
 	zhtest.AssertEqual(t, time.Minute, cfg.Cache.DefaultTTL)
@@ -132,7 +138,12 @@ func TestLoad_ConfigFile(t *testing.T) {
 
 	zhtest.AssertEqual(t, "127.0.0.1:9099", cfg.Server.BindAddr)
 	zhtest.AssertEqual(t, 10*time.Second, cfg.Server.ShutdownTimeout)
-	zhtest.AssertEqual(t, "127.0.0.1:9091", cfg.Metrics.Addr)
+	zhtest.AssertTrue(t, cfg.OTel.Enabled)
+	zhtest.AssertEqual(t, "edge-file", cfg.OTel.ServiceName)
+	zhtest.AssertEqual(t, "http", cfg.OTel.Protocol)
+	zhtest.AssertEqual(t, "collector:4318", cfg.OTel.Endpoint)
+	zhtest.AssertEqual(t, 15*time.Second, cfg.OTel.ExportInterval)
+	zhtest.AssertTrue(t, cfg.OTel.Insecure)
 	zhtest.AssertEqual(t, "localhost:6380", cfg.Redis.Addr)
 	zhtest.AssertEqual(t, "test:", cfg.Redis.KeyPrefix)
 	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.DefaultTTL)
@@ -156,13 +167,14 @@ func TestLoad_FlagsOverrideFile(t *testing.T) {
 	withConfigFile(t, validConfig)
 	withArgs(t,
 		"--bind-addr", "0.0.0.0:8080",
-		"--metrics-addr", "0.0.0.0:9092",
+		"--otel-service-name", "edge-flag",
+		"--otel-protocol", "grpc",
+		"--otel-endpoint", "otel:4317",
+		"--otel-export-interval", "20s",
+		"--otel-insecure=false",
 		"--redis-addr", "redis:6379",
 		"--cache-default-ttl", "2m",
 		"--cache-refresh-timeout", "5s",
-		"--tracer-enabled",
-		"--tracer-endpoint", "otel:4317",
-		"--tracer-insecure=false",
 		"--origin-url", "http://origin-a:8080,http://origin-b:8080",
 	)
 
@@ -170,13 +182,15 @@ func TestLoad_FlagsOverrideFile(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, "0.0.0.0:8080", cfg.Server.BindAddr)
-	zhtest.AssertEqual(t, "0.0.0.0:9092", cfg.Metrics.Addr)
 	zhtest.AssertEqual(t, "redis:6379", cfg.Redis.Addr)
 	zhtest.AssertEqual(t, 2*time.Minute, cfg.Cache.DefaultTTL)
 	zhtest.AssertEqual(t, 5*time.Second, cfg.Cache.RefreshTimeout)
-	zhtest.AssertTrue(t, cfg.Tracer.Enabled)
-	zhtest.AssertEqual(t, "otel:4317", cfg.Tracer.Endpoint)
-	zhtest.AssertFalse(t, cfg.Tracer.Insecure)
+	zhtest.AssertTrue(t, cfg.OTel.Enabled)
+	zhtest.AssertEqual(t, "edge-flag", cfg.OTel.ServiceName)
+	zhtest.AssertEqual(t, "grpc", cfg.OTel.Protocol)
+	zhtest.AssertEqual(t, "otel:4317", cfg.OTel.Endpoint)
+	zhtest.AssertEqual(t, 20*time.Second, cfg.OTel.ExportInterval)
+	zhtest.AssertFalse(t, cfg.OTel.Insecure)
 	zhtest.AssertEqual(t, []string{"http://origin-a:8080", "http://origin-b:8080"}, cfg.Origin.URLs)
 }
 
@@ -203,6 +217,11 @@ func TestLoad_EnvOverridesFile(t *testing.T) {
 	withConfigFile(t, validConfig)
 	withArgs(t)
 	t.Setenv(envName("SERVER_BIND_ADDR"), "0.0.0.0:7777")
+	t.Setenv(envName("OTEL_SERVICE_NAME"), "edge-env")
+	t.Setenv(envName("OTEL_PROTOCOL"), "grpc")
+	t.Setenv(envName("OTEL_ENDPOINT"), "collector-env:4317")
+	t.Setenv(envName("OTEL_EXPORT_INTERVAL"), "10s")
+	t.Setenv(envName("OTEL_INSECURE"), "false")
 	t.Setenv(envName("REDIS_ADDR"), "redis-env:6379")
 	t.Setenv(envName("ADMIN_TOKEN"), "env-token")
 
@@ -210,6 +229,11 @@ func TestLoad_EnvOverridesFile(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, "0.0.0.0:7777", cfg.Server.BindAddr)
+	zhtest.AssertEqual(t, "edge-env", cfg.OTel.ServiceName)
+	zhtest.AssertEqual(t, "grpc", cfg.OTel.Protocol)
+	zhtest.AssertEqual(t, "collector-env:4317", cfg.OTel.Endpoint)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.OTel.ExportInterval)
+	zhtest.AssertFalse(t, cfg.OTel.Insecure)
 	zhtest.AssertEqual(t, "redis-env:6379", cfg.Redis.Addr)
 	zhtest.AssertEqual(t, "env-token", cfg.Admin.Token)
 }
@@ -326,7 +350,6 @@ func TestValidate(t *testing.T) {
 		{"valid", func(*Config) {}, ""},
 		{"missing bind", func(c *Config) { c.Server.BindAddr = "" }, "bind_addr"},
 		{"bad shutdown", func(c *Config) { c.Server.ShutdownTimeout = 0 }, "shutdown_timeout"},
-		{"missing metrics", func(c *Config) { c.Metrics.Addr = "" }, "metrics.addr"},
 		{"missing redis", func(c *Config) { c.Redis.Addr = "" }, "redis.addr"},
 		{"bad ttl", func(c *Config) { c.Cache.DefaultTTL = 0 }, "default_ttl"},
 		{"bad max object", func(c *Config) { c.Cache.MaxObjectBytes = 0 }, "max_object_bytes"},
@@ -343,7 +366,9 @@ func TestValidate(t *testing.T) {
 			c.SignedURLs.Secret = signedURLSecret
 		}, ""},
 		{"missing admin addr", func(c *Config) { c.Admin.Addr = "" }, "admin.addr"},
-		{"tracer without endpoint", func(c *Config) { c.Tracer.Enabled = true; c.Tracer.Endpoint = "" }, "tracer.endpoint"},
+		{"otel http protocol", func(c *Config) { c.OTel.Protocol = "http" }, ""},
+		{"otel unsupported protocol", func(c *Config) { c.OTel.Protocol = "udp" }, "otel.protocol"},
+		{"otel without endpoint", func(c *Config) { c.OTel.Enabled = true; c.OTel.Endpoint = "" }, "otel.endpoint"},
 	}
 
 	for _, tt := range tests {
