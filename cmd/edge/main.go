@@ -15,6 +15,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	otelstack "go.zerohttp.dev/contrib/observability/otel/v2"
 	zcstorage "go.zerohttp.dev/contrib/storage/redis/v2"
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/healthcheck"
@@ -52,7 +53,7 @@ func run(cfg *config.Config) (runErr error) {
 	if err != nil {
 		return err
 	}
-	defer func() { runErr = errors.Join(runErr, obs.close()) }()
+	defer func() { runErr = errors.Join(runErr, obs.Close()) }()
 
 	if cfg.OTel.Enabled {
 		log.Printf("OpenTelemetry enabled (service=%s, protocol=%s, endpoint=%s, export_interval=%s, insecure=%t)",
@@ -138,10 +139,10 @@ func run(cfg *config.Config) (runErr error) {
 	}
 }
 
-func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client, obs *observability) *zh.Server {
+func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client, obs *otelstack.Stack) *zh.Server {
 	httpServer := zh.DefaultHTTPServer()
 	httpServer.Addr = cfg.Server.BindAddr
-	observerSet := obs != nil && obs.observer != nil
+	observerSet := obs != nil && obs.Observer != nil
 	appCfg := zh.Config{
 		HTTP: zh.HTTPConfig{Server: httpServer},
 		Metrics: metrics.Config{
@@ -150,17 +151,17 @@ func newApp(cfg *config.Config, handler http.Handler, redisClient *redis.Client,
 		},
 	}
 	if obs != nil {
-		appCfg.Metrics.Observer = obs.observer
-		if obs.logger != nil {
-			appCfg.Logger = obs.logger
+		appCfg.Metrics.Observer = obs.Observer
+		if obs.Logger != nil {
+			appCfg.Logger = obs.Logger
 		}
-		if obs.tracer != nil {
-			appCfg.Tracer = tracer.Config{TracerField: obs.tracer}
+		if obs.Tracer != nil {
+			appCfg.Tracer = tracer.Config{TracerField: obs.Tracer}
 		}
 	}
 	app := zh.New(appCfg)
-	if obs != nil && obs.registry != nil {
-		app.Use(withMetricsRegistry(obs.registry))
+	if obs != nil && obs.Registry != nil {
+		app.Use(metrics.RegistryMiddleware(obs.Registry))
 	}
 
 	healthcheck.New(app, healthcheck.Config{

@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	otelregistry "go.zerohttp.dev/contrib/metrics/otel/registry/v2"
 	otelmetrics "go.zerohttp.dev/contrib/metrics/otel/v2"
+	otelstack "go.zerohttp.dev/contrib/observability/otel/v2"
 	zhmetrics "go.zerohttp.dev/zerohttp/v2/metrics"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 
@@ -49,11 +50,11 @@ func healthyOrigin(t *testing.T) *httptest.Server {
 func TestSetupObservabilityDisabled(t *testing.T) {
 	obs, err := setupObservability(context.Background(), config.Default())
 	zhtest.AssertNoError(t, err)
-	zhtest.AssertNotNil(t, obs.logger)
-	zhtest.AssertNil(t, obs.tracer)
-	zhtest.AssertNil(t, obs.observer)
-	zhtest.AssertNil(t, obs.registry)
-	zhtest.AssertNoError(t, obs.close())
+	zhtest.AssertNotNil(t, obs.Logger)
+	zhtest.AssertNil(t, obs.Tracer)
+	zhtest.AssertNil(t, obs.Observer)
+	zhtest.AssertNil(t, obs.Registry)
+	zhtest.AssertNoError(t, obs.Close())
 }
 
 func TestSetupObservabilityInvalidConfig(t *testing.T) {
@@ -94,31 +95,11 @@ func TestSetupObservabilityHTTP(t *testing.T) {
 
 	obs, err := setupObservability(context.Background(), cfg)
 	zhtest.AssertNoError(t, err)
-	zhtest.AssertNotNil(t, obs.logger)
-	zhtest.AssertNotNil(t, obs.tracer)
-	zhtest.AssertNotNil(t, obs.observer)
-	zhtest.AssertNotNil(t, obs.registry)
-	zhtest.AssertNoError(t, obs.close())
-}
-
-func TestNormalizeProtocol(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want string
-	}{
-		{"", "grpc"},
-		{"grpc", "grpc"},
-		{" GRPC ", "grpc"},
-		{"http", "http"},
-		{"HTTP", "http"},
-	} {
-		got, err := normalizeProtocol(tc.in)
-		zhtest.AssertNoError(t, err)
-		zhtest.AssertEqual(t, tc.want, got)
-	}
-	if _, err := normalizeProtocol("udp"); err == nil {
-		t.Fatal("expected unsupported protocol error")
-	}
+	zhtest.AssertNotNil(t, obs.Logger)
+	zhtest.AssertNotNil(t, obs.Tracer)
+	zhtest.AssertNotNil(t, obs.Observer)
+	zhtest.AssertNotNil(t, obs.Registry)
+	zhtest.AssertNoError(t, obs.Close())
 }
 
 func TestSetupRedis(t *testing.T) {
@@ -250,7 +231,7 @@ func TestNewApp(t *testing.T) {
 		w.Header().Set("X-Proxied", "true")
 		_, _ = w.Write([]byte("proxied"))
 	})
-	app := newApp(cfg, proxied, client, &observability{})
+	app := newApp(cfg, proxied, client, &otelstack.Stack{})
 
 	for _, path := range []string{"/livez", "/readyz", "/startupz"} {
 		w := zhtest.Serve(app, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
@@ -290,7 +271,7 @@ func TestNewAppMetricsObserverAndRegistry(t *testing.T) {
 			Inc()
 		w.WriteHeader(http.StatusOK)
 	})
-	app := newApp(cfg, handler, client, &observability{observer: observer, registry: registry})
+	app := newApp(cfg, handler, client, &otelstack.Stack{Observer: observer, Registry: registry})
 
 	w := zhtest.Serve(app, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/asset", nil))
 	zhtest.AssertWith(t, w).IsSuccess()
