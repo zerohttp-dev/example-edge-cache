@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 
@@ -30,14 +29,14 @@ func newAdmin(cfg config.AdminConfig, mw *edgecache.Middleware) *adminServer {
 		return nil
 	}
 	mux := http.NewServeMux()
-	mux.Handle(http.MethodPost+" "+purgePath, purgeHandler(cfg.Token, mw))
+	mux.Handle(http.MethodPost+" "+purgePath, purgeHandler(cfg, mw))
 	return &adminServer{srv: &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}}
 }
 
@@ -57,15 +56,15 @@ type purgeRequest struct {
 	Tag string `json:"tag"`
 }
 
-func purgeHandler(token string, mw *edgecache.Middleware) http.Handler {
+func purgeHandler(cfg config.AdminConfig, mw *edgecache.Middleware) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r, token) {
+		if !authorized(r, cfg.Token) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 
 		var req purgeRequest
-		decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+		decoder := json.NewDecoder(io.LimitReader(r.Body, cfg.MaxBodyBytes))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
 			http.Error(w, "invalid JSON body", http.StatusBadRequest)
@@ -76,7 +75,7 @@ func purgeHandler(token string, mw *edgecache.Middleware) http.Handler {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), cfg.PurgeTimeout)
 		defer cancel()
 
 		response := map[string]any{}

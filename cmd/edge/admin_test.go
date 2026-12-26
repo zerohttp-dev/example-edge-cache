@@ -31,7 +31,7 @@ func TestAdminLifecycle(t *testing.T) {
 	addr := lis.Addr().String()
 	zhtest.AssertNoError(t, lis.Close())
 
-	admin := newAdmin(config.AdminConfig{Addr: addr, Token: "token"}, testAdmin(t, edgecache.Config{}))
+	admin := newAdmin(testAdminConfig(addr), testAdmin(t, edgecache.Config{}))
 	zhtest.AssertNotNil(t, admin)
 
 	done := make(chan error, 1)
@@ -61,7 +61,7 @@ func TestAdminStartError(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 	defer func() { _ = lis.Close() }()
 
-	admin := newAdmin(config.AdminConfig{Addr: lis.Addr().String(), Token: "token"}, testAdmin(t, edgecache.Config{}))
+	admin := newAdmin(testAdminConfig(lis.Addr().String()), testAdmin(t, edgecache.Config{}))
 	zhtest.AssertNotNil(t, admin)
 	if err := admin.Start(); err == nil {
 		t.Fatal("expected listen error")
@@ -77,6 +77,13 @@ func TestAuthorized(t *testing.T) {
 
 	req.Header.Set(httpx.HeaderAuthorization, httpx.AuthSchemeBearer+" token")
 	zhtest.AssertTrue(t, authorized(req, "token"))
+}
+
+func testAdminConfig(addr string) config.AdminConfig {
+	cfg := config.Default().Admin
+	cfg.Addr = addr
+	cfg.Token = "token"
+	return cfg
 }
 
 func testAdmin(t *testing.T, cfg edgecache.Config) *edgecache.Middleware {
@@ -102,14 +109,14 @@ func doPurge(t *testing.T, handler http.Handler, body string, withToken bool) *h
 }
 
 func TestPurgeHandlerAuth(t *testing.T) {
-	handler := purgeHandler("token", testAdmin(t, edgecache.Config{}))
+	handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{}))
 
 	rec := doPurge(t, handler, `{"url":"http://edge.example/asset"}`, false)
 	zhtest.AssertEqual(t, http.StatusUnauthorized, rec.Code)
 }
 
 func TestPurgeHandlerBadRequests(t *testing.T) {
-	handler := purgeHandler("token", testAdmin(t, edgecache.Config{}))
+	handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{}))
 
 	tests := []struct {
 		name string
@@ -129,7 +136,7 @@ func TestPurgeHandlerBadRequests(t *testing.T) {
 }
 
 func TestPurgeHandlerURL(t *testing.T) {
-	handler := purgeHandler("token", testAdmin(t, edgecache.Config{}))
+	handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{}))
 
 	rec := doPurge(t, handler, `{"url":"http://edge.example/asset"}`, true)
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
@@ -141,21 +148,30 @@ func TestPurgeHandlerURL(t *testing.T) {
 }
 
 func TestPurgeHandlerInvalidURL(t *testing.T) {
-	handler := purgeHandler("token", testAdmin(t, edgecache.Config{}))
+	handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{}))
 
 	rec := doPurge(t, handler, `{"url":"not-a-url"}`, true)
 	zhtest.AssertEqual(t, http.StatusBadRequest, rec.Code)
 }
 
+func TestPurgeHandlerMaxBodyBytes(t *testing.T) {
+	adminCfg := testAdminConfig("127.0.0.1:0")
+	adminCfg.MaxBodyBytes = 16
+	handler := purgeHandler(adminCfg, testAdmin(t, edgecache.Config{}))
+
+	rec := doPurge(t, handler, `{"url":"http://edge.example/asset"}`, true)
+	zhtest.AssertEqual(t, http.StatusBadRequest, rec.Code)
+}
+
 func TestPurgeHandlerTag(t *testing.T) {
 	t.Run("unconfigured", func(t *testing.T) {
-		handler := purgeHandler("token", testAdmin(t, edgecache.Config{}))
+		handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{}))
 		rec := doPurge(t, handler, `{"tag":"group"}`, true)
 		zhtest.AssertEqual(t, http.StatusInternalServerError, rec.Code)
 	})
 
 	t.Run("configured", func(t *testing.T) {
-		handler := purgeHandler("token", testAdmin(t, edgecache.Config{TagIndex: &noopTagIndex{}}))
+		handler := purgeHandler(testAdminConfig("127.0.0.1:0"), testAdmin(t, edgecache.Config{TagIndex: &noopTagIndex{}}))
 		rec := doPurge(t, handler, `{"tag":"group"}`, true)
 		zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 

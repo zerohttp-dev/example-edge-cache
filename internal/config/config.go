@@ -56,6 +56,19 @@ type SignedURLConfig struct {
 type AdminConfig struct {
 	Addr  string `mapstructure:"addr" flag:"admin-addr" usage:"Purge admin listen address (requires EDGE_ADMIN_TOKEN)"`
 	Token string `mapstructure:"token" flag:"-"`
+
+	// ReadHeaderTimeout, ReadTimeout, WriteTimeout, and IdleTimeout configure
+	// the purge listener's HTTP server.
+	ReadHeaderTimeout time.Duration `mapstructure:"read_header_timeout" flag:"-"`
+	ReadTimeout       time.Duration `mapstructure:"read_timeout" flag:"-"`
+	WriteTimeout      time.Duration `mapstructure:"write_timeout" flag:"-"`
+	IdleTimeout       time.Duration `mapstructure:"idle_timeout" flag:"-"`
+
+	// MaxBodyBytes caps the purge request body.
+	MaxBodyBytes int64 `mapstructure:"max_body_bytes" flag:"-"`
+
+	// PurgeTimeout bounds the Redis operations for a single purge request.
+	PurgeTimeout time.Duration `mapstructure:"purge_timeout" flag:"-"`
 }
 
 // ServerConfig holds HTTP server configuration.
@@ -77,6 +90,8 @@ type RedisConfig struct {
 type CacheConfig struct {
 	DefaultTTL           time.Duration `mapstructure:"default_ttl" flag:"cache-default-ttl" usage:"Default cache TTL"`
 	MaxObjectBytes       int64         `mapstructure:"max_object_bytes" flag:"-"`
+	KeyPrefix            string        `mapstructure:"key_prefix" flag:"-" usage:"Cache key prefix in Redis"`
+	LockTTL              time.Duration `mapstructure:"lock_ttl" flag:"cache-lock-ttl" usage:"Cache storage lock TTL"`
 	CacheControl         string        `mapstructure:"cache_control" flag:"-"`
 	CacheStatusHeader    string        `mapstructure:"cache_status_header" flag:"-"`
 	BypassRequestHeaders []string      `mapstructure:"bypass_request_headers" flag:"-"`
@@ -99,23 +114,31 @@ type HealthCheckConfig struct {
 }
 
 const (
-	defaultBindAddr        = ":8080"
-	defaultShutdownTimeout = 30 * time.Second
-	defaultOTelProtocol    = "grpc"
-	defaultOTelEndpoint    = "localhost:4317"
-	defaultOTelInterval    = 5 * time.Second
-	defaultRedisAddr       = "localhost:6379"
-	defaultRedisKeyPrefix  = "edge:"
-	defaultTTL             = time.Minute
-	defaultMaxObjectBytes  = 10 << 20
-	defaultCacheStatus     = edgecache.DefaultCacheStatusHeader
-	defaultRefreshTimeout  = 30 * time.Second
-	defaultOriginURL       = "http://localhost:8081"
-	defaultOriginTimeout   = 10 * time.Second
-	defaultHealthInterval  = 10 * time.Second
-	defaultHealthTimeout   = 2 * time.Second
-	defaultHealthPath      = "/health"
-	defaultAdminAddr       = "127.0.0.1:8082"
+	defaultBindAddr          = ":8080"
+	defaultShutdownTimeout   = 30 * time.Second
+	defaultOTelProtocol      = "grpc"
+	defaultOTelEndpoint      = "localhost:4317"
+	defaultOTelInterval      = 5 * time.Second
+	defaultRedisAddr         = "localhost:6379"
+	defaultRedisKeyPrefix    = "edge:"
+	defaultTTL               = time.Minute
+	defaultMaxObjectBytes    = 10 << 20
+	defaultCacheKeyPrefix    = "cache:"
+	defaultLockTTL           = 30 * time.Second
+	defaultCacheStatus       = edgecache.DefaultCacheStatusHeader
+	defaultRefreshTimeout    = 30 * time.Second
+	defaultOriginURL         = "http://localhost:8081"
+	defaultOriginTimeout     = 10 * time.Second
+	defaultHealthInterval    = 10 * time.Second
+	defaultHealthTimeout     = 2 * time.Second
+	defaultHealthPath        = "/health"
+	defaultAdminAddr         = "127.0.0.1:8082"
+	defaultAdminReadHeader   = 5 * time.Second
+	defaultAdminReadTimeout  = 10 * time.Second
+	defaultAdminWriteTimeout = 10 * time.Second
+	defaultAdminIdleTimeout  = 60 * time.Second
+	defaultAdminMaxBodyBytes = 1 << 20
+	defaultAdminPurgeTimeout = 5 * time.Second
 )
 
 // Default returns the default configuration.
@@ -138,6 +161,8 @@ func Default() *Config {
 		Cache: CacheConfig{
 			DefaultTTL:           defaultTTL,
 			MaxObjectBytes:       defaultMaxObjectBytes,
+			KeyPrefix:            defaultCacheKeyPrefix,
+			LockTTL:              defaultLockTTL,
 			CacheStatusHeader:    defaultCacheStatus,
 			BypassRequestHeaders: []string{httpx.HeaderAuthorization, httpx.HeaderCookie},
 			Vary:                 []string{httpx.HeaderAcceptEncoding, httpx.HeaderAcceptLanguage},
@@ -152,7 +177,15 @@ func Default() *Config {
 				Path:     defaultHealthPath,
 			},
 		},
-		Admin: AdminConfig{Addr: defaultAdminAddr},
+		Admin: AdminConfig{
+			Addr:              defaultAdminAddr,
+			ReadHeaderTimeout: defaultAdminReadHeader,
+			ReadTimeout:       defaultAdminReadTimeout,
+			WriteTimeout:      defaultAdminWriteTimeout,
+			IdleTimeout:       defaultAdminIdleTimeout,
+			MaxBodyBytes:      defaultAdminMaxBodyBytes,
+			PurgeTimeout:      defaultAdminPurgeTimeout,
+		},
 	}
 }
 
@@ -217,6 +250,12 @@ func (c *Config) applyDefaults() {
 	if c.Cache.MaxObjectBytes <= 0 {
 		c.Cache.MaxObjectBytes = defaultMaxObjectBytes
 	}
+	if c.Cache.KeyPrefix == "" {
+		c.Cache.KeyPrefix = defaultCacheKeyPrefix
+	}
+	if c.Cache.LockTTL <= 0 {
+		c.Cache.LockTTL = defaultLockTTL
+	}
 	if c.Cache.CacheControl == "" {
 		c.Cache.CacheControl = fmt.Sprintf("%s, %s=%d",
 			httpx.CacheControlPublic, httpx.CacheControlMaxAge, int64(c.Cache.DefaultTTL.Seconds()))
@@ -251,6 +290,24 @@ func (c *Config) applyDefaults() {
 	if c.Admin.Addr == "" {
 		c.Admin.Addr = defaultAdminAddr
 	}
+	if c.Admin.ReadHeaderTimeout <= 0 {
+		c.Admin.ReadHeaderTimeout = defaultAdminReadHeader
+	}
+	if c.Admin.ReadTimeout <= 0 {
+		c.Admin.ReadTimeout = defaultAdminReadTimeout
+	}
+	if c.Admin.WriteTimeout <= 0 {
+		c.Admin.WriteTimeout = defaultAdminWriteTimeout
+	}
+	if c.Admin.IdleTimeout <= 0 {
+		c.Admin.IdleTimeout = defaultAdminIdleTimeout
+	}
+	if c.Admin.MaxBodyBytes <= 0 {
+		c.Admin.MaxBodyBytes = defaultAdminMaxBodyBytes
+	}
+	if c.Admin.PurgeTimeout <= 0 {
+		c.Admin.PurgeTimeout = defaultAdminPurgeTimeout
+	}
 	if c.OTel.ServiceName == "" {
 		c.OTel.ServiceName = AppName
 	}
@@ -284,6 +341,12 @@ func (c *Config) Validate() error {
 	if c.Cache.MaxObjectBytes <= 0 {
 		errs = append(errs, errors.New("cache.max_object_bytes must be positive"))
 	}
+	if c.Cache.KeyPrefix == "" {
+		errs = append(errs, errors.New("cache.key_prefix is required"))
+	}
+	if c.Cache.LockTTL <= 0 {
+		errs = append(errs, errors.New("cache.lock_ttl must be positive"))
+	}
 	if c.Cache.RefreshTimeout <= 0 {
 		errs = append(errs, errors.New("cache.refresh_timeout must be positive"))
 	}
@@ -314,6 +377,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Admin.Addr == "" {
 		errs = append(errs, errors.New("admin.addr is required"))
+	}
+	if c.Admin.ReadHeaderTimeout <= 0 || c.Admin.ReadTimeout <= 0 ||
+		c.Admin.WriteTimeout <= 0 || c.Admin.IdleTimeout <= 0 {
+		errs = append(errs, errors.New("admin timeouts must be positive"))
+	}
+	if c.Admin.MaxBodyBytes <= 0 {
+		errs = append(errs, errors.New("admin.max_body_bytes must be positive"))
+	}
+	if c.Admin.PurgeTimeout <= 0 {
+		errs = append(errs, errors.New("admin.purge_timeout must be positive"))
 	}
 	switch strings.ToLower(strings.TrimSpace(c.OTel.Protocol)) {
 	case "", "grpc", "http":

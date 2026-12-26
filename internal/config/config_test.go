@@ -39,6 +39,8 @@ key_prefix = "test:"
 [cache]
 default_ttl = "30s"
 max_object_bytes = 1024
+key_prefix = "test-cache:"
+lock_ttl = "15s"
 cache_control = "public, max-age=30"
 refresh_timeout = "10s"
 
@@ -56,6 +58,12 @@ secret = "` + signedURLSecret + `"
 [admin]
 addr = "127.0.0.1:9093"
 token = "admin-token"
+read_header_timeout = "2s"
+read_timeout = "3s"
+write_timeout = "4s"
+idle_timeout = "5s"
+max_body_bytes = 2048
+purge_timeout = "6s"
 `
 
 func envName(key string) string {
@@ -76,13 +84,14 @@ func isolate(t *testing.T) string {
 		"OTEL_ENABLED", "OTEL_SERVICE_NAME", "OTEL_PROTOCOL", "OTEL_ENDPOINT",
 		"OTEL_EXPORT_INTERVAL", "OTEL_INSECURE",
 		"REDIS_ADDR", "REDIS_USERNAME", "REDIS_PASSWORD", "REDIS_DB", "REDIS_KEY_PREFIX",
-		"CACHE_DEFAULT_TTL", "CACHE_MAX_OBJECT_BYTES", "CACHE_CACHE_CONTROL",
-		"CACHE_CACHE_STATUS_HEADER", "CACHE_BYPASS_REQUEST_HEADERS", "CACHE_VARY",
+		"CACHE_DEFAULT_TTL", "CACHE_MAX_OBJECT_BYTES", "CACHE_KEY_PREFIX", "CACHE_LOCK_TTL",
+		"CACHE_CACHE_CONTROL", "CACHE_CACHE_STATUS_HEADER", "CACHE_BYPASS_REQUEST_HEADERS", "CACHE_VARY",
 		"CACHE_REFRESH_TIMEOUT",
 		"ORIGIN_URLS", "ORIGIN_TIMEOUT", "ORIGIN_HEALTH_CHECK_INTERVAL",
 		"ORIGIN_HEALTH_CHECK_TIMEOUT", "ORIGIN_HEALTH_CHECK_PATH",
 		"SIGNED_URLS_ENABLED", "SIGNED_URLS_SECRET",
-		"ADMIN_ADDR", "ADMIN_TOKEN",
+		"ADMIN_ADDR", "ADMIN_TOKEN", "ADMIN_READ_HEADER_TIMEOUT", "ADMIN_READ_TIMEOUT",
+		"ADMIN_WRITE_TIMEOUT", "ADMIN_IDLE_TIMEOUT", "ADMIN_MAX_BODY_BYTES", "ADMIN_PURGE_TIMEOUT",
 	} {
 		t.Setenv(envName(key), "")
 	}
@@ -118,6 +127,8 @@ func TestDefault(t *testing.T) {
 	zhtest.AssertEqual(t, "edge:", cfg.Redis.KeyPrefix)
 	zhtest.AssertEqual(t, time.Minute, cfg.Cache.DefaultTTL)
 	zhtest.AssertEqual(t, int64(10<<20), cfg.Cache.MaxObjectBytes)
+	zhtest.AssertEqual(t, "cache:", cfg.Cache.KeyPrefix)
+	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.LockTTL)
 	zhtest.AssertEqual(t, "", cfg.Cache.CacheControl)
 	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.RefreshTimeout)
 	zhtest.AssertEqual(t, []string{httpx.HeaderAuthorization, httpx.HeaderCookie}, cfg.Cache.BypassRequestHeaders)
@@ -127,6 +138,12 @@ func TestDefault(t *testing.T) {
 	zhtest.AssertEqual(t, "", cfg.SignedURLs.Secret)
 	zhtest.AssertEqual(t, "127.0.0.1:8082", cfg.Admin.Addr)
 	zhtest.AssertEqual(t, "", cfg.Admin.Token)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.ReadHeaderTimeout)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Admin.ReadTimeout)
+	zhtest.AssertEqual(t, 10*time.Second, cfg.Admin.WriteTimeout)
+	zhtest.AssertEqual(t, 60*time.Second, cfg.Admin.IdleTimeout)
+	zhtest.AssertEqual(t, int64(1<<20), cfg.Admin.MaxBodyBytes)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.PurgeTimeout)
 }
 
 func TestLoad_ConfigFile(t *testing.T) {
@@ -148,6 +165,8 @@ func TestLoad_ConfigFile(t *testing.T) {
 	zhtest.AssertEqual(t, "test:", cfg.Redis.KeyPrefix)
 	zhtest.AssertEqual(t, 30*time.Second, cfg.Cache.DefaultTTL)
 	zhtest.AssertEqual(t, int64(1024), cfg.Cache.MaxObjectBytes)
+	zhtest.AssertEqual(t, "test-cache:", cfg.Cache.KeyPrefix)
+	zhtest.AssertEqual(t, 15*time.Second, cfg.Cache.LockTTL)
 	zhtest.AssertEqual(t, cacheControl30, cfg.Cache.CacheControl)
 	zhtest.AssertEqual(t, 10*time.Second, cfg.Cache.RefreshTimeout)
 	zhtest.AssertEqual(t, 2, len(cfg.Origin.URLs))
@@ -157,6 +176,12 @@ func TestLoad_ConfigFile(t *testing.T) {
 	zhtest.AssertEqual(t, signedURLSecret, cfg.SignedURLs.Secret)
 	zhtest.AssertEqual(t, "127.0.0.1:9093", cfg.Admin.Addr)
 	zhtest.AssertEqual(t, "admin-token", cfg.Admin.Token)
+	zhtest.AssertEqual(t, 2*time.Second, cfg.Admin.ReadHeaderTimeout)
+	zhtest.AssertEqual(t, 3*time.Second, cfg.Admin.ReadTimeout)
+	zhtest.AssertEqual(t, 4*time.Second, cfg.Admin.WriteTimeout)
+	zhtest.AssertEqual(t, 5*time.Second, cfg.Admin.IdleTimeout)
+	zhtest.AssertEqual(t, int64(2048), cfg.Admin.MaxBodyBytes)
+	zhtest.AssertEqual(t, 6*time.Second, cfg.Admin.PurgeTimeout)
 
 	// Untouched values keep their defaults.
 	zhtest.AssertEqual(t, 10*time.Second, cfg.Origin.HealthCheck.Interval)
@@ -353,6 +378,8 @@ func TestValidate(t *testing.T) {
 		{"missing redis", func(c *Config) { c.Redis.Addr = "" }, "redis.addr"},
 		{"bad ttl", func(c *Config) { c.Cache.DefaultTTL = 0 }, "default_ttl"},
 		{"bad max object", func(c *Config) { c.Cache.MaxObjectBytes = 0 }, "max_object_bytes"},
+		{"missing cache key prefix", func(c *Config) { c.Cache.KeyPrefix = "" }, "key_prefix"},
+		{"bad lock ttl", func(c *Config) { c.Cache.LockTTL = 0 }, "lock_ttl"},
 		{"bad refresh timeout", func(c *Config) { c.Cache.RefreshTimeout = 0 }, "refresh_timeout"},
 		{"bad origin timeout", func(c *Config) { c.Origin.Timeout = 0 }, "origin.timeout"},
 		{"bad origin url", func(c *Config) { c.Origin.URLs = []string{"localhost:8081"} }, "invalid URL"},
@@ -366,6 +393,9 @@ func TestValidate(t *testing.T) {
 			c.SignedURLs.Secret = signedURLSecret
 		}, ""},
 		{"missing admin addr", func(c *Config) { c.Admin.Addr = "" }, "admin.addr"},
+		{"bad admin timeout", func(c *Config) { c.Admin.IdleTimeout = 0 }, "admin timeouts"},
+		{"bad admin max body", func(c *Config) { c.Admin.MaxBodyBytes = 0 }, "max_body_bytes"},
+		{"bad admin purge timeout", func(c *Config) { c.Admin.PurgeTimeout = 0 }, "purge_timeout"},
 		{"otel http protocol", func(c *Config) { c.OTel.Protocol = "http" }, ""},
 		{"otel unsupported protocol", func(c *Config) { c.OTel.Protocol = "udp" }, "otel.protocol"},
 		{"otel without endpoint", func(c *Config) { c.OTel.Enabled = true; c.OTel.Endpoint = "" }, "otel.endpoint"},

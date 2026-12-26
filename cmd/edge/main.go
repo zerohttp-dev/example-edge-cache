@@ -68,9 +68,9 @@ func run(ctx context.Context, cfg *config.Config) (runErr error) {
 
 	storage := zcstorage.New(redisClient, zcstorage.Config{
 		KeyPrefix: cfg.Redis.KeyPrefix,
-		LockTTL:   30 * time.Second,
+		LockTTL:   cfg.Cache.LockTTL,
 	})
-	store, err := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: "cache:"})
+	store, err := zhcache.NewStorageAdapter(storage, zhcache.StorageAdapterConfig{KeyPrefix: cfg.Cache.KeyPrefix})
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,8 @@ key_prefix = "edge:"
 [cache]
 default_ttl = "60s"
 max_object_bytes = 10485760
+key_prefix = "cache:"
+lock_ttl = "30s"
 cache_status_header = "Cache-Status"
 bypass_request_headers = ["Authorization", "Cookie"]
 vary = ["Accept-Encoding", "Accept-Language"]
@@ -43,3 +45,9 @@ enabled = false
 # override with EDGE_ADMIN_ADDR=0.0.0.0:8082 (or --admin-addr) and publish the
 # port, only on a trusted network. Set a random token via EDGE_ADMIN_TOKEN.
 addr = "127.0.0.1:8082"
+read_header_timeout = "5s"
+read_timeout = "10s"
+write_timeout = "10s"
+idle_timeout = "60s"
+max_body_bytes = 1048576
+purge_timeout = "5s"
