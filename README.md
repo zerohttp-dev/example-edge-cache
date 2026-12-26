@@ -188,6 +188,8 @@ Configuration is TOML. The file is selected by `--config`, then `EDGE_CONFIG`, t
 | `redis.key_prefix` | Redis key prefix | `edge:` |
 | `cache.default_ttl` | Freshness when the origin sends no caching headers; also the revalidation horizon | `60s` |
 | `cache.max_object_bytes` | Largest storable response | `10 MiB` |
+| `cache.key_prefix` | Prefix for cache keys in Redis | `cache:` |
+| `cache.lock_ttl` | TTL for distributed cache storage locks | `30s` |
 | `cache.cache_control` | Fallback `Cache-Control` when the origin sends neither `Cache-Control` nor `Expires` | derived from `default_ttl` |
 | `cache.cache_status_header` | RFC 9211 cache diagnostic header | `Cache-Status` |
 | `cache.bypass_request_headers` | Request headers that bypass the cache | `Authorization`, `Cookie` |
@@ -200,6 +202,12 @@ Configuration is TOML. The file is selected by `--config`, then `EDGE_CONFIG`, t
 | `signed_urls.secret` | HMAC-SHA256 secret, at least 32 bytes; load it from `EDGE_SIGNED_URLS_SECRET` or a secret manager, never commit it | none |
 | `admin.addr` | Purge control plane listener; loopback by default | `127.0.0.1:8082` |
 | `admin.token` | Bearer token (prefer `EDGE_ADMIN_TOKEN`); listener is disabled when empty | none |
+| `admin.read_header_timeout` | Purge listener header read timeout | `5s` |
+| `admin.read_timeout` | Purge listener request read timeout | `10s` |
+| `admin.write_timeout` | Purge listener response write timeout | `10s` |
+| `admin.idle_timeout` | Purge listener idle connection timeout | `60s` |
+| `admin.max_body_bytes` | Largest purge request body | `1 MiB` |
+| `admin.purge_timeout` | Timeout for purge Redis operations | `5s` |
 
 Configuration priority: flags > `EDGE_*` environment variables > config file > defaults.
 

@@ -29,6 +29,10 @@ key_prefix = "edge:"
 # validated but never served fresh.
 default_ttl = "60s"
 max_object_bytes = 10485760
+# Prefix for cache keys stored in Redis.
+key_prefix = "cache:"
+# TTL for distributed locks used by cache storage operations.
+lock_ttl = "30s"
 # Cache-Control advertised when the origin sends no caching headers.
 # Defaults to "public, max-age=<default_ttl>".
 # cache_control = "public, max-age=60"
@@ -65,3 +69,12 @@ addr = "127.0.0.1:8082"
 # Prefer EDGE_ADMIN_TOKEN over the file. This is a placeholder, not a token:
 # generate a random value and keep it out of version control.
 # token = "REPLACE_WITH_A_RANDOM_ADMIN_TOKEN"
+# Purge listener HTTP server timeouts.
+read_header_timeout = "5s"
+read_timeout = "10s"
+write_timeout = "10s"
+idle_timeout = "60s"
+# Largest purge request body in bytes.
+max_body_bytes = 1048576
+# Timeout for the Redis operations of a single purge request.
+purge_timeout = "5s"
