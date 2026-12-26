@@ -5,7 +5,7 @@
 
 An HTTP edge cache example built with [zerohttp](https://github.com/zerohttp-dev/zerohttp). It is a caching reverse proxy backed by Redis whose policy comes from the origin's HTTP caching headers, not a static TTL.
 
-## Current behavior
+## Features
 
 ### Freshness
 
@@ -72,9 +72,15 @@ operator ──► :8082/purge (bearer token)
 
 Each URL has a small metadata record containing the origin's `Vary` list. Responses are stored under a key derived from the URL and the request's `Vary` header values. Invalidating a URL deletes the metadata record, which makes every variant unreachable. The tag index maps `Surrogate-Key` tags to stored keys for tag purges.
 
+## Requirements
+
+- Go 1.27+
+- Redis 8+
+- Docker and Compose v2 for `make redis`, `make compose-up`, `make integration`, and `make docker-build`
+
 ## Quick start
 
-```bash
+```shell
 # terminal 1: Redis
 docker run --rm -p 6379:6379 redis:8-alpine
 
@@ -85,7 +91,9 @@ go run ./cmd/origin --bind-addr :8081 --name origin
 go run ./cmd/edge --config config.example.toml
 ```
 
-```bash
+The same steps are available as `make redis`, `make run-origin`, and `make run`.
+
+```shell
 curl -si localhost:8080/asset | grep -i cache-status      # fwd=miss
 curl -si localhost:8080/asset | grep -i cache-status      # hit; ttl=…
 curl -si localhost:8080/asset | grep -i age          # Age: 0
@@ -114,12 +122,12 @@ The admin listener starts only when a token is configured. Set a random token
 in the environment; do not commit it or reuse the placeholder in
 `config.example.toml`:
 
-```bash
+```shell
 export EDGE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 go run ./cmd/edge --config config.example.toml
 ```
 
-```bash
+```shell
 curl -s localhost:8080/asset > /dev/null
 curl -s -X POST -H "Authorization: Bearer $EDGE_ADMIN_TOKEN" \
   localhost:8082/purge -d '{"url":"http://localhost:8080/asset"}'
@@ -133,7 +141,7 @@ The URL must be absolute and use the host:port clients use. URL purges delete th
 
 ## Signed URLs
 
-```bash
+```shell
 SECRET="$(openssl rand -hex 32)"
 EDGE_SIGNED_URLS_ENABLED=true EDGE_SIGNED_URLS_SECRET=$SECRET \
   go run ./cmd/edge --config config.example.toml
@@ -153,7 +161,7 @@ Logs are always written to stdout as JSON, with `trace_id` and `span_id` added w
 - the cache custom metric `edge_cache_requests_total` with its `result` label, plus core cache middleware metrics
 - traces over OTLP/gRPC or OTLP/HTTP
 
-```bash
+```shell
 EDGE_OTEL_ENABLED=true EDGE_OTEL_ENDPOINT=localhost:4317 \
   EDGE_OTEL_INSECURE=true go run ./cmd/edge --config config.example.toml
 ```
@@ -204,14 +212,29 @@ Configuration priority: flags > `EDGE_*` environment variables > config file > d
 
 ## Docker
 
-```bash
-docker compose up --build
+```shell
+make compose-up
 curl -s localhost:8080/asset
 ```
 
-Compose runs the edge, one demo origin, Redis, and Grafana LGTM. The edge serves clients on `:8080` and exports logs, metrics, and traces to `lgtm:4317`. Open http://localhost:3000 for Grafana. The purge listener binds to loopback inside the container and is not published by default; set `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
+`make compose-down` stops the stack. Compose runs the edge, one demo origin, Redis, and Grafana LGTM. The edge serves clients on `:8080` and exports logs, metrics, and traces to `lgtm:4317`. Open http://localhost:3000 for Grafana. The purge listener binds to loopback inside the container and is not published by default; set `EDGE_ADMIN_ADDR=0.0.0.0:8082` and publish the port only on a trusted network. The purge listener starts when `EDGE_ADMIN_TOKEN` is set.
+
+## Development
+
+```shell
+make test        # race tests
+make integration # integration tests (requires Docker)
+make lint        # golangci-lint
+make fmt         # gofumpt + goimports
+make audit       # govulncheck
+make run         # run the edge with config.example.toml
+```
 
 ## Notes
 
 - Redis TTL expires entries; the middleware also checks the stored response's freshness and age so an in-memory or non-expiring store behaves correctly.
-- This is not a full RFC 9111 implementation; the deviations are listed under current behavior.
+- This is not a full RFC 9111 implementation; the deviations are listed in [Features](#features).
+
+## License
+
+MIT License - see [LICENSE](LICENSE) for details.
