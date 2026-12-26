@@ -293,7 +293,7 @@ func TestRunObservabilityError(t *testing.T) {
 	cfg.OTel.Enabled = true
 	cfg.OTel.ServiceName = ""
 
-	if err := run(cfg); err == nil {
+	if err := run(context.Background(), cfg); err == nil {
 		t.Fatal("expected observability configuration error")
 	}
 }
@@ -302,7 +302,20 @@ func TestRunRedisError(t *testing.T) {
 	cfg := config.Default()
 	cfg.Redis.Addr = "127.0.0.1:1"
 
-	if err := run(cfg); err == nil {
+	if err := run(context.Background(), cfg); err == nil {
 		t.Fatal("expected Redis connection error")
+	}
+}
+
+func TestRunServesUntilCanceled(t *testing.T) {
+	mr := miniredis.RunT(t)
+	origin := healthyOrigin(t)
+	cfg := testEdgeConfig(origin.URL)
+	cfg.Redis.Addr = mr.Addr()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if err := run(ctx, cfg); err != nil {
+		t.Fatalf("run: %v", err)
 	}
 }

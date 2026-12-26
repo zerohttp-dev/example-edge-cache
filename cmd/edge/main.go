@@ -43,13 +43,13 @@ func main() {
 		os.Exit(probe(cfg.Server.BindAddr))
 	}
 
-	if err := run(cfg); err != nil {
+	if err := run(context.Background(), cfg); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(cfg *config.Config) (runErr error) {
-	obs, err := setupObservability(context.Background(), cfg)
+func run(ctx context.Context, cfg *config.Config) (runErr error) {
+	obs, err := setupObservability(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func run(cfg *config.Config) (runErr error) {
 
 	errCh := make(chan error, 2)
 	go func() {
-		errCh <- app.Start(context.Background())
+		errCh <- app.Start(context.WithoutCancel(ctx))
 	}()
 	if admin != nil {
 		go func() {
@@ -117,7 +117,7 @@ func run(cfg *config.Config) (runErr error) {
 		}()
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	shutdown := func() error {
@@ -134,7 +134,7 @@ func run(cfg *config.Config) (runErr error) {
 	select {
 	case err := <-errCh:
 		return errors.Join(err, shutdown())
-	case <-ctx.Done():
+	case <-signalCtx.Done():
 		return shutdown()
 	}
 }
