@@ -13,7 +13,7 @@ require (
 	go.zerohttp.dev/contrib/metrics/otel/v2 v2.0.0
 	go.zerohttp.dev/contrib/observability/otel/v2 v2.0.0
 	go.zerohttp.dev/contrib/storage/redis/v2 v2.0.0
-	go.zerohttp.dev/zerohttp/v2 v2.11.1
+	go.zerohttp.dev/zerohttp/v2 v2.12.0
 )
 
 require (
